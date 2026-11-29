@@ -1066,16 +1066,21 @@ export component MainWindow inherits Window {
                             }
                             Rectangle {
                                 width: max(22px, profile-count.preferred-width + 12px);
-                                height: 20px;
-                                border-radius: 10px;
-                                border-width: 1px;
-                                border-color: Theme.border;
-                                profile-count := Text {
-                                    text: root.profiles.length + "";
-                                    color: Theme.muted;
-                                    font-size: 11px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+                                height: 36px;
+                                Rectangle {
+                                    width: parent.width;
+                                    height: 20px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 10px;
+                                    border-width: 1px;
+                                    border-color: Theme.border;
+                                    profile-count := Text {
+                                        text: root.profiles.length + "";
+                                        color: Theme.muted;
+                                        font-size: 11px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
                                 }
                             }
                             IconButton {
