@@ -20,9 +20,9 @@
 - `apps/desktop/ui/settings.slint`：通用、外观、备份与安全、关于四个分类；控件只提交期望的新值。
 - `apps/desktop/ui/theme.slint`：共享浅色、深色调色板和减少动态效果设置。外观设置提供“跟随系统 / 浅色 / 深色”三态主题，以及“跟随系统 / 开启 / 关闭”三态减少动态效果；默认均跟随系统。主题的系统模式读取 `NSApplication.effectiveAppearance` 并通过 KVO 监听 macOS 外观变化，减少动态效果读取 `NSWorkspace.accessibilityDisplayShouldReduceMotion` 并监听辅助功能显示选项通知。旧版布尔 `reduce_motion` 偏好仍可读取（`true` 映射为开启，`false` 映射为关闭）。
 - `CrabHostsTray`：使用 Slint 1.18 的 `SystemTrayIcon`，由 macOS AppKit 创建 `NSStatusItem` 和原生菜单。
-- `apps/desktop/src/preferences.rs`：版本化 `DesktopPreferences`、校验、联动和原子持久化。
-- `apps/desktop/src/login_item.rs`：使用 `SMAppService.mainAppService` 显式注册/注销主应用登录项。
-- `apps/desktop/src/cli_install.rs`：签名应用包内 `crab` 的发现、用户级符号链接安装与 zsh PATH 托管块。
+- `crates/desktop-app/src/preferences.rs`：版本化 `DesktopPreferences`、校验、联动和原子持久化。
+- `crates/desktop-app/src/login_item.rs`：使用 `SMAppService.mainAppService` 显式注册/注销主应用登录项。
+- `crates/desktop-app/src/cli_install.rs`：签名应用包内 `crab` 的发现、用户级符号链接安装与 zsh PATH 托管块。
 
 ## 偏好事务
 

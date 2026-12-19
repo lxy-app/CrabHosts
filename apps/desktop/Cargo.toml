@@ -13,6 +13,7 @@ ui-tests = ["dep:i-slint-backend-testing"]
 
 [dependencies]
 crabhosts-core = { path = "../../crates/core" }
+crabhosts-desktop-app = { path = "../../crates/desktop-app" }
 crabhosts-system-client = { path = "../../crates/system-client" }
 serde.workspace = true
 serde_json.workspace = true
@@ -27,7 +28,6 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSAppearance", "NSApplication", "NSImage", "NSResponder", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSDictionary", "NSNotification", "NSKeyValueObserving", "NSObject", "NSOperation", "NSString"] }
-objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "block2", "objc2", "objc2-foundation"] }
 
 [build-dependencies]
 slint-build.workspace = true

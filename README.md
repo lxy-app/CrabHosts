@@ -19,9 +19,12 @@ CrabHosts 是一个以 **Rust + Slint** 构建的 hosts 管理工具，目标是
 crates/core/          hosts 数据模型、校验、存储、托管区块、备份与恢复
 crates/system-client/ 桌面端与 CLI 共用的系统客户端及 macOS XPC 桥接
 crates/cli/           crab 命令行程序（Cargo 包名仍为 crabhosts-cli）
+crates/desktop-app/   桌面 UI 无关控制器、偏好事务与安全校验
 apps/desktop/         Slint 桌面端及 .slint UI
+apps/desktop-gpui/    GPUI 桌面迁移原型（已接入共享控制器；临时，不参与当前发布）
 apps/macos-helper/    固定操作系统 hosts 的签名 launchd root Helper
 skills/crabhosts/     Harness 无关的 Agent Skill 与 CLI 契约
+docs/gpui-migration-plan.md  GPUI 迁移计划、主题规范与验收门槛
 docs/sync.md          多设备同步、冲突处理、加密与设备管理方案
 docs/ai-harness.md    AI Harness 接入说明
 scripts/              本地开发及 Skill 安装辅助脚本
@@ -29,7 +32,7 @@ scripts/              本地开发及 Skill 安装辅助脚本
 
 ## 构建与运行
 
-要求 Rust 1.88 或更新版本（工程使用 Rust 2024 edition）。
+core、CLI 和现有 Slint 桌面端要求 Rust 1.88 或更新版本（工程使用 Rust 2024 edition）。GPUI 迁移原型跟随当前 stable，2026-12 的验证工具链为 Rust 1.100.1。
 
 ```bash
 cargo build --workspace
@@ -37,6 +40,14 @@ cargo test --workspace
 cargo run -p crabhosts-cli -- --help
 cargo run -p crabhosts-desktop
 ```
+
+GPUI 迁移原型使用独立包运行，不影响现有 Slint 桌面端：
+
+```bash
+cargo run -p crabhosts-desktop-gpui
+```
+
+迁移状态和已知原生验收边界见 [GPUI 桌面迁移计划](docs/gpui-migration-plan.md)。
 
 ### 桌面端
 

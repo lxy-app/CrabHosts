@@ -5,7 +5,9 @@
 - `crates/core`: UI-independent model, validation, profile storage, device-local multi-profile activation, managed hosts blocks, backups, atomic writes, and privileged-plan verification.
 - `crates/system-client`: shared Rust client for desktop and CLI, plus the macOS XPC/SMAppService native bridge.
 - `crates/cli`: the `crab` binary and stable JSON automation contract.
+- `crates/desktop-app`: UI-independent desktop controller, preference/CLI-install/login-item modules, and the safety transactions shared by future desktop shells. Do not duplicate plan confirmation, activation, or preference transactions in a UI shell.
 - `apps/desktop`: Slint desktop shell, native Tray, settings, and device-local preferences; it depends on the shared client library rather than spawning the CLI.
+- `apps/desktop-gpui`: temporary GPUI migration shell and new neutral light/dark theme; its Profile/记录/激活/预览/应用/偏好 flows are wired to `crates/desktop-app`, but it is not the released desktop yet. See `docs/gpui-migration-plan.md` before moving functionality into it.
 - `apps/macos-helper`: signed root launchd executable; production writes use fixed `/etc/hosts` and never read CrabHosts path overrides.
 - `docs/macos-helper.md`: Helper signing, installation, threat model, and verification boundaries.
 - `docs/desktop-tray-settings.md`: Tray, settings, preference transactions, and native verification boundaries.
@@ -14,18 +16,20 @@
 
 ## Toolchain and commands
 
-The workspace uses Rust 2024 edition and declares Rust 1.88 as MSRV in `Cargo.toml`.
+The workspace uses Rust 2024 edition. Core, CLI, Helper, and the Slint desktop declare Rust 1.88 as MSRV in `Cargo.toml`; `apps/desktop-gpui` follows current stable (validated with Rust 1.100.1 on 2026-12-18).
 
 ```bash
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test -p crabhosts-desktop --features ui-tests
+cargo test -p crabhosts-desktop-app
 cargo run -p crabhosts-cli -- --help
 cargo run -p crabhosts-desktop
+cargo run -p crabhosts-desktop-gpui
 ```
 
-Slint UI lives in `apps/desktop/ui/main.slint` and is compiled by `apps/desktop/build.rs`.
+Slint UI lives in `apps/desktop/ui/main.slint` and is compiled by `apps/desktop/build.rs`. The GPUI prototype lives in `apps/desktop-gpui` and is currently macOS-only verified; it uses the development bundle runner in `scripts/run-macos.sh`.
 
 ## Safety boundaries
 

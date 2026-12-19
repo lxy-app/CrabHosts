@@ -1,6 +1,3 @@
-mod cli_install;
-mod login_item;
-mod preferences;
 mod system_preferences;
 
 use std::cell::RefCell;
@@ -10,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use crabhosts_core::{
     ActivationState, Document, HostEntry, Profile, Storage, SystemPlan, parse_hosts, plan_profiles,
 };
+use crabhosts_desktop_app::{cli_install, login_item, preferences};
 use crabhosts_system_client::SystemClient;
 use login_item::LoginItemStatus;
 use preferences::{CloseAction, DesktopPreferences};

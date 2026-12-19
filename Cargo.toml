@@ -1,6 +1,14 @@
 [workspace]
-members = ["crates/core", "crates/system-client", "crates/cli", "apps/desktop", "apps/macos-helper"]
-default-members = ["crates/core", "crates/system-client", "crates/cli", "apps/desktop", "apps/macos-helper"]
+members = [
+    "crates/core",
+    "crates/desktop-app",
+    "crates/system-client",
+    "crates/cli",
+    "apps/desktop",
+    "apps/desktop-gpui",
+    "apps/macos-helper",
+]
+default-members = ["crates/core", "crates/desktop-app", "crates/system-client", "crates/cli", "apps/desktop", "apps/macos-helper"]
 resolver = "2"
 
 [workspace.package]
