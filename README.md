@@ -1,6 +1,6 @@
 # CrabHosts
 
-CrabHosts 是一个以 **Rust + Slint** 构建的 hosts 管理工具，目标是提供比传统 hosts 切换工具更适合自动化与 AI Harness 的使用方式：同一份核心能力同时服务桌面端和 CLI，并通过 Agent Skill 让 Claude Code、Codex、WorkBuddy、DSH 等工具安全地管理本机 hosts。
+CrabHosts 是一个以 **Rust + GPUI** 构建的 hosts 管理工具（旧 Slint 壳保留回退），目标是提供比传统 hosts 切换工具更适合自动化与 AI Harness 的使用方式：同一份核心能力同时服务桌面端和 CLI，并通过 Agent Skill 让 Claude Code、Codex、WorkBuddy、DSH 等工具安全地管理本机 hosts。
 
 > 当前为工程初始化版本。Profile 管理、桌面端 Profile 编辑、CLI JSON 契约、差异预览、确认写入、自动备份与恢复已有实现；多设备同步目前提供架构方案，尚未实现网络同步。
 
@@ -11,7 +11,7 @@ CrabHosts 是一个以 **Rust + Slint** 构建的 hosts 管理工具，目标是
 - **最小影响**：只替换 CrabHosts 托管区块，保留系统 hosts 中的其他内容。
 - **组合启用**：当前编辑对象与启用状态分离；多个 Profile 可按稳定 ID 组合应用，关闭其中一个不会清掉其他 Profile。
 - **可恢复**：写入前自动备份并记录 SHA-256；恢复前也会备份当前状态。
-- **共享核心**：CLI 与 Slint 桌面端使用同一个 `crabhosts-core`。
+- **共享核心**：CLI 与桌面壳使用同一个 `crabhosts-core`。
 
 ## 工程结构
 
@@ -20,8 +20,8 @@ crates/core/          hosts 数据模型、校验、存储、托管区块、备�
 crates/system-client/ 桌面端与 CLI 共用的系统客户端及 macOS XPC 桥接
 crates/cli/           crab 命令行程序（Cargo 包名仍为 crabhosts-cli）
 crates/desktop-app/   桌面 UI 无关控制器、偏好事务与安全校验
-apps/desktop/         Slint 桌面端及 .slint UI
-apps/desktop-gpui/    GPUI 桌面迁移原型（已接入共享控制器；临时，不参与当前发布）
+apps/desktop/         Slint 桌面端（旧壳，保留回退）及 .slint UI
+apps/desktop-gpui/    GPUI 桌面壳（0.2.0 安装包入口；迁移尚未完成）
 apps/macos-helper/    固定操作系统 hosts 的签名 launchd root Helper
 skills/crabhosts/     Harness 无关的 Agent Skill 与 CLI 契约
 docs/gpui-migration-plan.md  GPUI 迁移计划、主题规范与验收门槛
@@ -32,7 +32,7 @@ scripts/              本地开发及 Skill 安装辅助脚本
 
 ## 构建与运行
 
-core、CLI 和现有 Slint 桌面端要求 Rust 1.88 或更新版本（工程使用 Rust 2024 edition）。GPUI 迁移原型跟随当前 stable，2026-12 的验证工具链为 Rust 1.100.1。
+core、CLI 和旧 Slint 桌面端要求 Rust 1.88 或更新版本（工程使用 Rust 2024 edition）。GPUI 桌面壳和当前 macOS 打包需要 Rust 1.100.1 及 Xcode Metal Toolchain。
 
 ```bash
 cargo build --workspace
@@ -41,7 +41,7 @@ cargo run -p crabhosts-cli -- --help
 cargo run -p crabhosts-desktop
 ```
 
-GPUI 迁移原型使用独立包运行，不影响现有 Slint 桌面端：
+GPUI 桌面壳自 0.2.0 起是 macOS 安装包的桌面入口（`scripts/package-macos.sh` 构建 `crabhosts-desktop-gpui`）。它已接入 Profile 创建/选择、多 Profile 激活、记录添加/禁用/删除、预览、确认应用、备份、主题与部分偏好；Profile 删除、记录编辑、系统 hosts 导入、完整设置、全屏差异查看及 Helper 安装/状态流程尚未迁移。旧 Slint 壳仍保留完整流程用于回退。
 
 ```bash
 cargo run -p crabhosts-desktop-gpui
@@ -51,7 +51,7 @@ cargo run -p crabhosts-desktop-gpui
 
 ### 桌面端
 
-`cargo run -p crabhosts-desktop` 打开图形界面，日常操作无需拆到 CLI：
+旧 Slint 壳保留完整流程，可运行 `cargo run -p crabhosts-desktop`（以下为旧壳功能，GPUI 壳尚未全部接入）：
 
 - 新建 Profile，可勾选“导入当前系统 hosts 中的记录”，把现有映射保存为初始内容。
 - 添加、启用/禁用、删除记录；所有编辑只写入 Profile 数据库，不自动修改系统 hosts。
@@ -117,6 +117,7 @@ crab system restore <backup-id> --yes
 ```bash
 export CRABHOSTS_CODESIGN_IDENTITY="Developer ID Application: … (TEAMID)"
 export CRABHOSTS_TEAM_ID="TEAMID"
+export RUSTUP_TOOLCHAIN=1.100.1
 ./scripts/package-macos.sh
 open dist/CrabHosts.app
 ```

@@ -41,7 +41,7 @@ fi
 export MACOSX_DEPLOYMENT_TARGET=13.0
 export CRABHOSTS_TEAM_ID
 cargo build --release \
-    -p crabhosts-desktop \
+    -p crabhosts-desktop-gpui \
     -p crabhosts-cli \
     -p crabhosts-macos-helper
 
@@ -52,7 +52,7 @@ mkdir -p \
     "$CONTENTS/SharedSupport" \
     "$CONTENTS/Library/LaunchServices" \
     "$CONTENTS/Library/LaunchDaemons"
-cp "$ROOT/target/release/crabhosts-desktop" "$CONTENTS/MacOS/CrabHosts"
+cp "$ROOT/target/release/crabhosts-desktop-gpui" "$CONTENTS/MacOS/CrabHosts"
 # Keep the CLI outside Contents/MacOS so it cannot collide with the desktop executable.
 cp "$ROOT/target/release/crab" "$CONTENTS/SharedSupport/crab"
 cp "$ROOT/target/release/crabhosts-macos-helper" \

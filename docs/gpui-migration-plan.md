@@ -324,3 +324,10 @@ apps/desktop               最终由 GPUI 壳接管；切换后删除 Slint 文�
 - 真实 macOS 窗口已验证：浅色与暗黑、1080×760 与 900×620、列表、预览、设置、空状态、添加记录、删除与确认应用弹窗。验证全程使用临时 `CRABHOSTS_HOME`/`CRABHOSTS_HOSTS_FILE`，未触碰真实 hosts。
 - 回归证据：`cargo fmt --all -- --check`、`cargo clippy -p crabhosts-desktop-gpui --all-targets -- -D warnings`、`cargo test -p crabhosts-desktop-gpui`（6 项）、`cargo test -p crabhosts-desktop-app`（22 项）通过。
 - 未覆盖：鼠标悬停只做了局部验证；VoiceOver 与中文输入法组合输入仍按阶段 0 的验收项待真实环境确认；完整图标目录会增大二进制体积，后续可按实际使用的图标裁剪。
+
+### 2026-12-19：0.2.0 安装包切换为 GPUI 壳（阶段 5 部分）
+
+- 按用户要求，`scripts/package-macos.sh` 改为构建 `crabhosts-desktop-gpui` 并放入 `Contents/MacOS/CrabHosts`；Bundle ID、可执行文件名、CLI 路径和 Helper 标识不变。`README.md` 与 `AGENTS.md` 已同步说明旧 Slint 壳保留回退。
+- 构建需要 Rust 1.100.1 和 Xcode Metal Toolchain。已通过 `cargo fmt --all -- --check`、非 GPUI workspace 的严格 Clippy 与测试、GPUI 的 Clippy 和 6 项测试。
+- 重新生成并公证 `CrabHosts-0.2.0-macos-arm64.dmg`：`.app` 提交 `4d441923-3ade-438d-bb17-808b860a7af9`、DMG 提交 `494724a2-01be-4330-8245-b2014c9cbc69` 均为 `Accepted`，Gatekeeper 与 `stapler validate` 通过；SHA-256 为 `6c4d3b3a0c6e047169cbd504cb12e3c46a777af4ae75c4f41c1fdd3c3dcf15ed`。
+- 阶段 5 仍未完成：`apps/desktop` 的 Slint 依赖/代码未删除；GPUI 壳尚未接入 Helper 安装/状态、Profile 删除、记录编辑、系统 hosts 导入、全屏差异查看和完整设置；真实签名包中的 Helper 安装/调用验收未进行。本次仅为安装包入口切换，不代表阶段 5 等价验收通过。

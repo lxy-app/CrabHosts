@@ -121,6 +121,8 @@ AI 不直接连接 XPC，不调用安装接口，不添加 `sudo`，也不把 pr
 
 2026-11-20，版本提升为 `0.1.2`（`CFBundleVersion` 3），生成 `CrabHosts-0.1.2-macos-arm64.dmg`（9.5 MB）。`.app` 公证提交 `88ffe3e6-4b32-40e1-a516-dc09dc891f6c`、DMG 公证提交 `3444910a-473f-469e-8929-6ad448412348` 均为 `Accepted`；DMG 与内部 `.app` 通过 Gatekeeper（`accepted` / `Notarized Developer ID`）和 `stapler validate`，内部 CLI 输出 `crab 0.1.2`。主程序、CLI、Helper 均为 arm64、hardened runtime 和安全时间戳。DMG SHA-256 为 `bda1e356422562785bd4dae5128e57574fbaadd879b3e5ab6e5639b607507a44`。发布前格式、严格 Clippy、全 workspace 测试及 23 项桌面 UI 回归通过；未安装或更新 Helper，未修改系统 hosts。
 
+2026-12-19，版本提升为 `0.2.0`（`CFBundleVersion` 5），生成 `CrabHosts-0.2.0-macos-arm64.dmg`（9.6 MB）；按用户要求，桌面入口由旧 Slint 壳临时切换为 GPUI 壳（`crabhosts-desktop-gpui`，Rust 1.100.1 + Metal Toolchain）。`.app` 公证提交 `4d441923-3ade-438d-bb17-808b860a7af9`、DMG 公证提交 `494724a2-01be-4330-8245-b2014c9cbc69` 均为 `Accepted`；DMG 与内部 `.app` 通过 Gatekeeper（`accepted` / `Notarized Developer ID`）和 `stapler validate`，内部 CLI 输出 `crab 0.2.0`。主程序、CLI、Helper 均为 arm64、hardened runtime 和安全时间戳。DMG SHA-256 为 `6c4d3b3a0c6e047169cbd504cb12e3c46a777af4ae75c4f41c1fdd3c3dcf15ed`。发布前格式、严格 Clippy（含 GPUI）、82 项非 GPUI workspace 测试、14 项 Slint 桌面 UI 回归及 6 项 GPUI 测试通过。GPUI 壳尚未接入 Helper 安装、Profile 删除、记录编辑、系统 hosts 导入及完整设置，阶段 5 的切换验收未完成。未安装或更新 Helper，未修改系统 hosts。
+
 尚未覆盖：macOS 13 实机/VM、System Settings 撤销、重启持久性、Helper 更新和 x86_64/universal 包。2026-11-08 的开发签名包不作为正式发布验收。
 
 2026-11-20，协议 2 多 Profile 组合、身份分节防篡改、空组合删除及完整快照 restore 已通过核心 fixture 和共享客户端测试；直接后端同时复用带最终内容/文件身份复核的 writer。本轮未安装或更新真实 Helper，未写真实 `/etc/hosts`，上述历史签名与公证结果不覆盖协议 2 变更。协议 2 的签名包、Helper 更新和桌面/CLI 真实端到端仍待单独验收。
