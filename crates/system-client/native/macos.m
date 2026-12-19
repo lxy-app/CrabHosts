@@ -56,6 +56,17 @@ static SMAppService *CHHelperService(void) API_AVAILABLE(macos(13.0)) {
     return [SMAppService daemonServiceWithPlistName:@CH_PLIST_NAME];
 }
 
+static BOOL CHIsTransientRegistrationError(NSError *error) {
+    // unregisterWithCompletionHandler can invoke its completion block before Background Task
+    // Management has changed the daemon from enabled to disabled. A register issued in that
+    // window fails with SMAppServiceErrorDomain code 1 ("Operation not permitted") even though
+    // a later register succeeds. The domain symbol is only declared in the macOS 15 SDK, so
+    // compare the stable domain string.
+    return error != nil
+        && [error.domain isEqualToString:@"SMAppServiceErrorDomain"]
+        && error.code == 1;
+}
+
 int crabhosts_helper_registration_status(void) {
     if (@available(macOS 13.0, *)) {
         return (int)CHHelperService().status;
@@ -73,8 +84,9 @@ int crabhosts_helper_register(char **error) {
         NSError *nativeError = nil;
         if (initialStatus == SMAppServiceStatusEnabled) {
             // Replacing an enabled daemon requires asynchronous unregistration. Calling register
-            // immediately after the synchronous unregister variant races ServiceManagement and
-            // can make the first update attempt fail with "Operation not permitted".
+            // immediately after the synchronous unregister variant races ServiceManagement; even
+            // its completion handler does not guarantee Background Task Management is ready (see
+            // the bounded register retry below).
             dispatch_semaphore_t unregistered = dispatch_semaphore_create(0);
             __block NSError *unregisterError = nil;
             [service unregisterWithCompletionHandler:^(NSError *completionError) {
@@ -92,12 +104,38 @@ int crabhosts_helper_register(char **error) {
                 return -1;
             }
         }
-        if (![service registerAndReturnError:&nativeError]) {
+        BOOL registered = [service registerAndReturnError:&nativeError];
+        if (!registered && service.status == SMAppServiceStatusRequiresApproval) {
             // A first registration may be waiting for the user's approval in System Settings.
             // Preserve that normal state instead of presenting it as a failed installation.
-            if (service.status == SMAppServiceStatusRequiresApproval) {
-                return (int)SMAppServiceStatusRequiresApproval;
+            return (int)SMAppServiceStatusRequiresApproval;
+        }
+        if (!registered && initialStatus == SMAppServiceStatusEnabled
+            && CHIsTransientRegistrationError(nativeError)) {
+            // The unregister completion handler can arrive a little before Background Task
+            // Management reports the old registration as disabled. Retry the same explicit
+            // install/update on this click instead of surfacing "Operation not permitted" and
+            // requiring the user to press the button again. Never retry in RequiresApproval.
+            static const useconds_t retryDelays[] = {
+                250000, 500000, 1000000, 2000000, 2000000, 2000000,
+            };
+            for (size_t attempt = 0;
+                 attempt < sizeof(retryDelays) / sizeof(retryDelays[0]); attempt++) {
+                usleep(retryDelays[attempt]);
+                nativeError = nil;
+                registered = [service registerAndReturnError:&nativeError];
+                if (registered) {
+                    break;
+                }
+                if (service.status == SMAppServiceStatusRequiresApproval) {
+                    return (int)SMAppServiceStatusRequiresApproval;
+                }
+                if (!CHIsTransientRegistrationError(nativeError)) {
+                    break;
+                }
             }
+        }
+        if (!registered) {
             CHSetNSError(error, nativeError);
             return -1;
         }

@@ -205,3 +205,11 @@ Slint（已执行）：
 - Slint 桌面端已按本文实装；`prototypes/desktop-ui/index.html` 仍是模拟数据的设计对照，不读写真实 `/etc/hosts`。
 - 查看器不新增任何写入路径；复制只读写系统剪贴板，不触碰 hosts。
 - 真实工程验收以 `apps/desktop` 的 UI 测试与 macOS 原生窗口检查为准。
+
+## GPUI 壳实现（2026-12-19）
+
+- `apps/desktop-gpui/src/app.rs` 的 `PreviewViewer` 是 Root 之上的 absolute 只读覆盖层，不复用 Slint 或原型 HTML；内联预览缩略卡片只显示前 12 行，并新增“全屏”按钮。
+- 入口：预览卡头“全屏”、“系统 hosts”tab（打开时重新读取原文）、侧栏“查看系统 hosts”、菜单“全屏预览”与 `⌘⇧F`（仅 Profiles 页且没有 dialog 时生效）。
+- 覆盖层提供差异/系统 hosts 分段、自动换行、行号开关、复制完整文本、Esc、关闭按钮与点击遮罩关闭。自动换行与行号只在当前会话内保留，不写偏好文件。
+- 系统 hosts tab 打开时以 `Storage::read_hosts` 直接读取；查看器不改 Profile、不生成新 plan、不创建备份，也不写 hosts。
+- 尚未做真实 macOS 窗口的滚轮/横向滚动、系统剪贴板、300+ 行差异与窄窗口的视觉验收；也没有 GPUI 无头 UI 测试。Slint 的滚动渐隐与焦点归还行为不在 GPUI 的已实现清单内。

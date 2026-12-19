@@ -331,3 +331,65 @@ apps/desktop               最终由 GPUI 壳接管；切换后删除 Slint 文�
 - 构建需要 Rust 1.100.1 和 Xcode Metal Toolchain。已通过 `cargo fmt --all -- --check`、非 GPUI workspace 的严格 Clippy 与测试、GPUI 的 Clippy 和 6 项测试。
 - 重新生成并公证 `CrabHosts-0.2.0-macos-arm64.dmg`：`.app` 提交 `4d441923-3ade-438d-bb17-808b860a7af9`、DMG 提交 `494724a2-01be-4330-8245-b2014c9cbc69` 均为 `Accepted`，Gatekeeper 与 `stapler validate` 通过；SHA-256 为 `6c4d3b3a0c6e047169cbd504cb12e3c46a777af4ae75c4f41c1fdd3c3dcf15ed`。
 - 阶段 5 仍未完成：`apps/desktop` 的 Slint 依赖/代码未删除；GPUI 壳尚未接入 Helper 安装/状态、Profile 删除、记录编辑、系统 hosts 导入、全屏差异查看和完整设置；真实签名包中的 Helper 安装/调用验收未进行。本次仅为安装包入口切换，不代表阶段 5 等价验收通过。
+
+### 2026-12-19：GPUI 壳补齐 Helper 状态/安装入口，移除“原型”字样
+
+- 新增 `crates/desktop-app/src/helper.rs`，沿用 Slint 壳的 Helper 状态语义（ready、not_installed、requires_approval、registered_unavailable、unavailable、unsupported、direct），并新增状态分类测试。`check_helper`/`register_helper` 的阻塞调用只由 UI 的工作线程执行：`requires_approval` 与 `registered_unavailable` 只“重新检查”，只有显式的安装/更新才调用 `register_helper`；已注册但协议或版本不匹配时提示“安装/更新”，不会在“重新检查”里循环。状态与注册结果分类不依赖 AppKit，可在不启动窗口时测试。
+- `DesktopController` 现在持有 Helper 状态并提供 `apply_allowed`/`apply_block_message`；`begin_apply` 增加 `HelperNotReady`，未就绪时撤销此前确认，只有 ready 或隔离的 direct 写入允许应用。`begin_helper_action`/`finish_helper_action` 负责安装、重新检查的忙碌门禁；忙碌状态同时沿用 Cmd+Q 与关窗退出保护。
+- GPUI 侧栏新增 Helper 状态卡片（状态点、完整状态文本、可操作时的“安装/更新”或“重新检查”按钮）。安装/更新前显示确认对话框，说明此操作不会修改 hosts、不会在启动或点击应用时自动安装；探测与注册均在后台线程执行。
+- 移除 GPUI 壳界面可见的“GPUI 原型”字样（窗口标题、侧栏副标题、关于页），内部 `PrototypeApp` 改为 `DesktopApp`，窗口 app_id 改为 `dev.crabhosts.desktop`。
+- 验证：`cargo test -p crabhosts-desktop-app` 31 项（含新增 Helper 分类与门禁测试）、`cargo test -p crabhosts-desktop-gpui` 6 项通过；两 crate 的严格 Clippy 与 `cargo fmt --all -- --check` 通过。使用隔离的 `CRABHOSTS_HOME`/`CRABHOSTS_HOSTS_FILE` 启动 GPUI 开发壳冒烟检查，进程正常，无 panic。
+- 未验证：签名 `.app` 中的真实 SMAppService 安装/更新授权、XPC 就绪轮询与系统设置“允许”流程仍需用签名包验收；本次只验证了状态分类与 GPUI 侧接入，不把 Helper 安装称为完成原生验收。
+- 仍未迁移：Profile 删除、记录编辑、系统 hosts 导入、完整设置、全屏差异查看和 Tray 动态菜单。
+
+### 2026-12-19：GPUI 功能对齐（Profile 删除、记录编辑、导入、完整设置、全屏预览、动态 Tray）
+
+- Profile 删除：选中 Profile 的页头新增“删除 Profile”，确认层显示记录数与启用数。输入必须与名称完全一致（不 trim、区分大小写）才能点确认或按 Enter；确认与 Enter 都调用 `DesktopController::delete_profile`，删除后清理本机激活 ID，不修改系统 hosts，不删除已有备份；最后一个 Profile 也有提示但仍可删除。
+- 记录编辑：每条记录新增编辑按钮，弹窗预填 IP、Hostname 与备注；保存使用 `begin_edit_entry` 的快照和 `commit_edit_entry`（陈旧记录按冲突拒绝，只保存到 Profile）。校验失败或冲突时保留弹窗并显示错误文案；Enter 和“保存修改”走同一校验。
+- 系统 hosts 导入：预览卡头新增“从系统 hosts 导入”，先弹确认层再调用 `DesktopController::import_from_system_hosts` 合并到当前 Profile；不修改系统 hosts。
+- 记录批量操作：每行新增复选框，表头支持全选，选中后出现“删除所选（N）”；确认层列出所选明细，按稳定 entry ID 调用 `remove_entries`，不改 hosts、不删备份。切换 Profile、刷新、导入与删除后会清理选择。
+- 完整设置：外观加入“界面密度”（舒适/紧凑，影响页面间距和记录行高）与“在侧栏显示记录数”；通用加入 crab CLI “安装到 PATH”；备份加入两条不可关闭的保护说明、备份位置与“在 Finder 中显示”；关于加入“安全与事实边界”和“恢复默认偏好设置”（当前保留上限高于默认 20 时明确提示后续清理）。所有偏好仍走 `DesktopController` 的校验、确认、原子保存与回滚事务。
+- 全屏只读查看器：预览卡头“全屏”按钮、侧栏“查看系统 hosts”、菜单与 `⌘⇧F` 三个入口。覆盖层提供“差异预览 / 系统 hosts”分段、自动换行、行号开关、复制完整文本、Esc/关闭按钮/点击遮罩关闭；自动换行与行号只保存在会话内，不写入偏好。打开前不修改 Profile、plan、备份或 hosts。
+- 动态 Tray 菜单：`native.rs` 根据 controller 快照重建菜单，显示已启用 Profile 数、同步状态、组合名称、Profile 列表（编辑中/已启用标记、记录数）、设置、打开、应用启用组合与退出。菜单项使用稳定 Profile id；Tray 的“应用启用组合…”先显示主窗口，再走与主窗口相同的 `request_apply` 确认层与 plan_id 绑定，不直接写入。桌面状态通过 `cx.observe` 通知后重建菜单；dialog 打开时菜单命令不叠开新的确认层。
+- 验证：`cargo test -p crabhosts-desktop-app` 34 项（新增 Profile 删除、导入、只读同步探测测试）、`cargo test -p crabhosts-desktop-gpui` 6 项、严格 Clippy、`cargo fmt --all -- --check`、`cargo test --workspace` 通过；用隔离的 `CRABHOSTS_HOME`/`CRABHOSTS_HOSTS_FILE` 重启 GPUI 开发壳，无 panic。
+- 未做真实交互验收：动态 Tray 菜单的实际菜单栏显示与鼠标命中、全屏查看器的滚轮/横向滚动/系统剪贴板复制、输入法/ VoiceOver、紧凑密度与 900×620 下的新布局截图，都需要在真实 macOS 窗口复核；当前只有 `tray_command_for_id` 的映射测试，尚未有 GPUI 无头 UI 测试。
+- 仍未完成：把 11 项 Slint UI 流程断言迁移到 GPUI 测试、真实 macOS 原生验收（包括签名包 Helper）、删除 `apps/desktop` 的 Slint 依赖/代码并在切换后清理旧构建。阶段 5 等价验收因此仍未通过。
+
+### 2026-12-19：GPUI 无头窗口测试首批补强
+
+- `apps/desktop-gpui` 增加 7 个 `#[gpui::test]` 窗口级测试：用 `TestAppContext` + `VisualTestContext` + `gpui_component::Root` 打开 1080×760 的真实 GPUI 窗口；每个测试的 `AppPaths` 都在 `tempfile::TempDir` 中，hosts 是临时 fixture，不读真实 `/etc/hosts`。新增 `tempfile` 为 dev-dependency。
+- 覆盖：窗口渲染冒烟；编辑记录弹窗预填 IP/Hostname/备注，改值后经 `submit_edit_entry` 保存且稳定 ID 不变、hosts 字节不变；无效 IP 与外部修改造成的陈旧编辑被拒绝；Profile 删除弹窗要求名称完全一致，删除后清本机激活 ID 且 hosts 不变；查看器打开后切换差异/系统 hosts tab、换行与行号开关、复制到测试剪贴板、关闭后 hosts 不变；Tray 快照显示 active 数/组合名称/同步状态，且读取快照不会撤销待确认的 plan。
+- 两个测试走真实控件路径：用 `debug_selector` + `debug_bounds` + `simulate_click` 点击 Profile 页头“删除 Profile”和确认层的确认按钮（名称不一致的输入不会删除）；点击预览卡“全屏”按钮打开查看器。
+- 验证：`cargo test -p crabhosts-desktop-gpui` 13 项（原 6 项 + 新 7 项）、`cargo test -p crabhosts-desktop-app` 34 项、两个 crate 的严格 Clippy、`cargo fmt --all -- --check` 通过；`cargo test --workspace` 随后复跑通过。
+- 尚未移植：Slint 11 项 UI 断言中的完整设置持久化/损坏偏好保护、Profile 启用的控件动作、确认应用层的 plan_id 绑定与陈旧计划拒绝、Helper 忙碌退出、备份保留下调确认等窗口级测试（这些行为的 controller 测试仍保留）。真实 macOS 窗口的交互、Tray 菜单栏渲染、输入法/VoiceOver 与签名包 Helper 验收也仍待完成。
+
+### 2026-12-19：GPUI 无头窗口测试继续补齐（共 18 项）
+
+- 新增 5 个窗口级测试：设置密度/侧栏记录数通过 `apply_preference` 写入 `preferences.json` 并可由 `reset_preferences` 恢复默认；确认应用后写入隔离 hosts 并创建备份；外部修改 hosts 使已批准 `plan_id` 失效且不写 hosts、不生成备份；损坏 `activation.json` 时启动窗口进入 fail-closed 状态（预览无 plan、请求应用被拒绝）；Profile 启用开关只写 `activation.json`，Profile 文档 revision 与 hosts 字节不变。
+- 无头窗口测试中没有安装托盘 `Runtime` global；`runtime::sync_platform_preferences` 现在在该 global 缺失时只更新减少动态效果而不访问 Tray。正式运行时行为不变，测试因此能完整走 `apply_preference`/`reset_preferences` 的保存与恢复事务。
+- 验证：`cargo test -p crabhosts-desktop-gpui` 18 项（连续三次通过）、`cargo test -p crabhosts-desktop-app` 34 项、两个 crate 的严格 Clippy、`cargo fmt --all -- --check`、`cargo test --workspace` 通过。
+- 仍未覆盖的窗口级断言：确认层“确认应用”按钮点击（目前测试直接调用 `confirm_apply`）、备份保留上限下调确认、批量删除与系统 hosts 导入的确认按钮、Helper 忙碌阻止退出的窗口状态、Tray 动态菜单的菜单栏渲染/点击。真实 macOS 原生验收边界不变。
+
+### 2026-12-19：GPUI 确认层与对话框动作测试（共 24 项）
+
+- 增加 `gpui-base = "=1.0.0"` dev-dependency，仅用于测试中派发 `gpui_base::actions::Confirm` / `Cancel`，走 gpui-component Dialog 的 Enter/Esc 动作路径。新增 6 个窗口级测试。
+- 确认应用：`request_apply` 打开确认层后派发 Confirm，写入隔离 hosts；派发 Cancel 后确认被撤销，再调用 `confirm_apply` 返回无确认路径，hosts 与备份都不变。
+- 导入：`open_import_dialog` 后派发 Confirm，系统 hosts 记录合并进 Profile，hosts 原文不变。
+- 批量删除：全选两个记录后 `open_delete_selected_dialog` 并派发 Confirm，按稳定 ID 删除且清空选择，hosts 不变。
+- 备份保留下调：`backup-retention` 20→10 打开确认层，派发 Confirm 前偏好保持 20，确认后为 10 且 pending 清空。
+- 单条记录删除：`open_delete_entry_dialog` 后派发 Confirm，只移除 Profile 记录，hosts 不变。
+- 验证：`cargo test -p crabhosts-desktop-gpui` 24 项、`cargo test -p crabhosts-desktop-app` 34 项、严格 Clippy、`cargo fmt --all -- --check`、`cargo test --workspace` 通过。
+- 仍剩：Helper 忙碌阻止退出的窗口状态测试、恢复默认偏好的确认层点击、Tray 动态菜单真实菜单栏显示/点击、真实 macOS 交互与签名包 Helper 验收，以及 Slint 旧壳移除。
+
+### 2026-12-19：0.2.1 安装包
+
+- 版本提升为 `0.2.1`（`CFBundleVersion` 6），重新运行 `scripts/package-dmg.sh` 构建签名并公证的 GPUI 安装包：`dist/CrabHosts-0.2.1-macos-arm64.dmg`（SHA-256 `d43b2cdd9cecb07629767f13ffec02327c8b9acb3d5174ba9874fd2bdad1c5e0`）。
+- `.app` 与 DMG 公证均为 `Accepted`（DMG 提交 `c6706116-737d-487e-948b-373ccfb54be0`），`stapler validate`、Gatekeeper、`.app` 签名验证与 DMG 挂载后的 `.app` 验证通过；`dist/CrabHosts-0.2.1-macos-arm64.dmg.sha256` 已写入。
+- 打包前 `cargo test --workspace`、严格 Clippy（workspace）与 `cargo fmt --all -- --check` 通过。未安装或更新 Helper，未修改系统 hosts。
+- 说明：沙箱下 `hdiutil` 的 `newfs_apfs` 会报 `Operation not permitted`；以更宽权限重跑 `scripts/package-dmg.sh` 后完成。失败的首次尝试日志保留在 `dist/CrabHosts-0.2.1-gpui-dmg-attempt1.log`。
+
+### 2026-12-19：0.2.2 安装包（Helper 首次更新重试）
+
+- 版本提升为 `0.2.2`（`CFBundleVersion` 7），重新运行 `scripts/package-dmg.sh`；0.2.2 的桌面端包含 `crates/system-client/native/macos.m` 中对 Helper 注销后首次注册遇到 `SMAppServiceErrorDomain` code 1 的同一点击内有界退避重试。
+- `.app` 公证提交 `3e53e298-229b-47e5-92dd-57859190bffb`、DMG 公证提交 `ef6e80d8-f155-40ca-98ce-34cd368cde73` 均为 `Accepted`；DMG 与内部 `.app` 通过 `stapler validate`、Gatekeeper 检查，内部 CLI 输出 `crab 0.2.2`，DMG SHA-256 为 `e5b59b751afacef92744c1d63dcbc054cd4876a704347dfeb23e2c6e37e96598`；`dist/CrabHosts-0.2.2-macos-arm64.dmg.sha256` 已写入。
+- 打包时 Apple 时间戳服务两次短暂返回 `The timestamp service is not available.`；保留失败日志后重试，第 3 次完整尝试成功。未自动安装或更新 Helper，未修改系统 hosts；签名包首次更新验收仍需实机完成。

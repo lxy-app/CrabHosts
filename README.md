@@ -21,7 +21,7 @@ crates/system-client/ 桌面端与 CLI 共用的系统客户端及 macOS XPC 桥
 crates/cli/           crab 命令行程序（Cargo 包名仍为 crabhosts-cli）
 crates/desktop-app/   桌面 UI 无关控制器、偏好事务与安全校验
 apps/desktop/         Slint 桌面端（旧壳，保留回退）及 .slint UI
-apps/desktop-gpui/    GPUI 桌面壳（0.2.0 安装包入口；迁移尚未完成）
+apps/desktop-gpui/    GPUI 桌面壳（当前安装包入口；迁移尚未完成）
 apps/macos-helper/    固定操作系统 hosts 的签名 launchd root Helper
 skills/crabhosts/     Harness 无关的 Agent Skill 与 CLI 契约
 docs/gpui-migration-plan.md  GPUI 迁移计划、主题规范与验收门槛
@@ -41,7 +41,7 @@ cargo run -p crabhosts-cli -- --help
 cargo run -p crabhosts-desktop
 ```
 
-GPUI 桌面壳自 0.2.0 起是 macOS 安装包的桌面入口（`scripts/package-macos.sh` 构建 `crabhosts-desktop-gpui`）。它已接入 Profile 创建/选择、多 Profile 激活、记录添加/禁用/删除、预览、确认应用、备份、主题与部分偏好；Profile 删除、记录编辑、系统 hosts 导入、完整设置、全屏差异查看及 Helper 安装/状态流程尚未迁移。旧 Slint 壳仍保留完整流程用于回退。
+GPUI 桌面壳自 0.2.0 起是 macOS 安装包的桌面入口（`scripts/package-macos.sh` 构建 `crabhosts-desktop-gpui`）。它已接入 Profile 创建/选择/删除、多 Profile 激活、记录添加/编辑/禁用/删除/批量删除、系统 hosts 导入、预览、确认应用、备份、完整设置、全屏只读差异查看、动态 Tray 菜单，以及侧栏的 Helper 状态/安装/更新入口。旧 Slint 壳仍保留用于回退；GPUI 的 UI 自动化测试移植、真实 macOS 原生验收和 Slint 代码移除尚未完成。
 
 ```bash
 cargo run -p crabhosts-desktop-gpui

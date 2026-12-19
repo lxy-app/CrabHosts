@@ -120,3 +120,10 @@ CLI 安装器单元测试只使用临时 home 和应用包 fixture，覆盖首�
 - `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 全部通过。
 - `cargo test -p crabhosts-desktop --features ui-tests` 共 23 项测试通过，覆盖三态切换、系统浅色/深色解析、系统减弱动态效果解析、旧配置兼容及 900×620 紧凑窗口布局。
 - 已目检外观设置的软件渲染截图（普通与紧凑窗口），并使用临时 `CRABHOSTS_HOME` / `CRABHOSTS_HOSTS_FILE` 启动原生隔离实例，确认默认主题为 `system`、当前深色系统下正常启动；未执行真实系统 hosts 写入。原生手动切换 macOS 外观和“减弱动态效果”仍需在签名应用中复核。
+
+## 2026-12-19 GPUI 动态 Tray 菜单（源码已接入，待原生验收）
+
+- 0.2.0 起安装包入口为 `apps/desktop-gpui`。该壳的 Tray 菜单在 `apps/desktop-gpui/src/native.rs` 中按 `DesktopController` 快照构建：已启用数/同步状态、组合名称、Profile 列表（含编辑中/已启用标记和记录数）、设置、打开、应用启用组合、退出。
+- Tray 菜单项使用稳定 Profile id（`profile:<id>`），名称可改但 id 不变；“应用启用组合…”只显示主窗口并走主窗口的 `request_apply` 确认层和 `plan_id` 校验，不直接写入。
+- 菜单随桌面状态变化通过 `cx.observe` 重建；dialog 打开时 Tray 的 profile/apply 命令不产生叠加确认层，设置与退出保持原有入口。
+- 已通过 `tray_command_for_id` 映射测试（open/settings/apply/profile id/空 id/unknown）。真实菜单栏显示、鼠标命中、深浅色外观和窗口恢复仍需原生 macOS 验收。

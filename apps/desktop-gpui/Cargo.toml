@@ -1,6 +1,6 @@
 [package]
 name = "crabhosts-desktop-gpui"
-description = "GPUI desktop shell for CrabHosts (migration prototype)"
+description = "GPUI desktop shell for CrabHosts"
 version.workspace = true
 edition.workspace = true
 rust-version = "1.100"
@@ -28,3 +28,5 @@ tray-icon = "=0.28.0"
 
 [dev-dependencies]
 gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui-base = "=1.0.0"
+tempfile.workspace = true

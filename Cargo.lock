@@ -1532,7 +1532,7 @@ dependencies = [
 
 [[package]]
 name = "crabhosts-cli"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "clap",
  "crabhosts-core",
@@ -1544,7 +1544,7 @@ dependencies = [
 
 [[package]]
 name = "crabhosts-core"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "chrono",
  "directories",
@@ -1561,7 +1561,7 @@ dependencies = [
 
 [[package]]
 name = "crabhosts-desktop"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -1583,7 +1583,7 @@ dependencies = [
 
 [[package]]
 name = "crabhosts-desktop-app"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "crabhosts-core",
  "crabhosts-system-client",
@@ -1595,13 +1595,14 @@ dependencies = [
 
 [[package]]
 name = "crabhosts-desktop-gpui"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "async-channel",
  "crabhosts-core",
  "crabhosts-desktop-app",
  "env_logger",
  "gpui",
+ "gpui-base",
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
@@ -1611,19 +1612,20 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "serde",
  "serde_json",
+ "tempfile",
  "tray-icon",
 ]
 
 [[package]]
 name = "crabhosts-macos-helper"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "crabhosts-system-client",
 ]
 
 [[package]]
 name = "crabhosts-system-client"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "cc",
  "crabhosts-core",

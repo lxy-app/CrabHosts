@@ -67,7 +67,7 @@ xcrun notarytool store-credentials CrabHosts --team-id "$CRABHOSTS_TEAM_ID"  # �
 - 打开应用不会自动注册 Helper。
 - 用户在侧栏显式选择安装、更新或修复后才调用 `SMAppService`。
 - `register()` 成功不代表 launchd 立即可用；若状态为 `requiresApproval`，需要在“系统设置 → 通用 → 登录项与扩展”中允许。
-- Helper 更新要求重新注册。已有 `Enabled` 旧版本时，必须使用 `unregisterWithCompletionHandler` 等待旧服务注销完成后再注册；同步注销后立即重注册可能因 ServiceManagement 时序竞争导致首次更新出现 `Operation not permitted`。不得用固定 sleep 代替 completion。
+- Helper 更新要求重新注册。已有 `Enabled` 旧版本时，必须使用 `unregisterWithCompletionHandler` 等待旧服务注销完成后再注册；同步注销后立即重注册可能因 ServiceManagement 时序竞争导致首次更新出现 `Operation not permitted`。实测 completion 触发时 launchd 虽已移除旧服务，Background Task Management 仍短暂记录旧条目为 enabled，此时立刻注册同样会失败；因此初始状态为 `Enabled` 且注册返回 `SMAppServiceErrorDomain` code 1 时，在同一次显式安装/更新内做有界退避重试（250ms、500ms、1s、2s×3，共约 7.75s），`RequiresApproval` 不重试。不得用无界 sleep/循环，也不得在每次重新检查时注销/注册。
 - 注册后 XPC 尚未就绪时，桌面端在工作线程做有界重查并显示“已注册，等待服务就绪”；此状态和 `requiresApproval` 的“重新检查”不会再次注销/注册。不要在 `requiresApproval` 状态循环注销/注册。
 - 已注册 Helper 若明确返回 `helper_protocol`（例如旧协议 1 收到协议 2 请求），说明服务已可通信但版本不兼容；桌面端必须显示“安装/更新”入口，不能误判为 XPC 等待状态而让“重新检查”形成死循环。
 - 生命周期操作只存在于签名桌面应用包中；独立 CLI 只负责状态检查和日常写入。
@@ -122,6 +122,14 @@ AI 不直接连接 XPC，不调用安装接口，不添加 `sudo`，也不把 pr
 2026-11-20，版本提升为 `0.1.2`（`CFBundleVersion` 3），生成 `CrabHosts-0.1.2-macos-arm64.dmg`（9.5 MB）。`.app` 公证提交 `88ffe3e6-4b32-40e1-a516-dc09dc891f6c`、DMG 公证提交 `3444910a-473f-469e-8929-6ad448412348` 均为 `Accepted`；DMG 与内部 `.app` 通过 Gatekeeper（`accepted` / `Notarized Developer ID`）和 `stapler validate`，内部 CLI 输出 `crab 0.1.2`。主程序、CLI、Helper 均为 arm64、hardened runtime 和安全时间戳。DMG SHA-256 为 `bda1e356422562785bd4dae5128e57574fbaadd879b3e5ab6e5639b607507a44`。发布前格式、严格 Clippy、全 workspace 测试及 23 项桌面 UI 回归通过；未安装或更新 Helper，未修改系统 hosts。
 
 2026-12-19，版本提升为 `0.2.0`（`CFBundleVersion` 5），生成 `CrabHosts-0.2.0-macos-arm64.dmg`（9.6 MB）；按用户要求，桌面入口由旧 Slint 壳临时切换为 GPUI 壳（`crabhosts-desktop-gpui`，Rust 1.100.1 + Metal Toolchain）。`.app` 公证提交 `4d441923-3ade-438d-bb17-808b860a7af9`、DMG 公证提交 `494724a2-01be-4330-8245-b2014c9cbc69` 均为 `Accepted`；DMG 与内部 `.app` 通过 Gatekeeper（`accepted` / `Notarized Developer ID`）和 `stapler validate`，内部 CLI 输出 `crab 0.2.0`。主程序、CLI、Helper 均为 arm64、hardened runtime 和安全时间戳。DMG SHA-256 为 `6c4d3b3a0c6e047169cbd504cb12e3c46a777af4ae75c4f41c1fdd3c3dcf15ed`。发布前格式、严格 Clippy（含 GPUI）、82 项非 GPUI workspace 测试、14 项 Slint 桌面 UI 回归及 6 项 GPUI 测试通过。GPUI 壳尚未接入 Helper 安装、Profile 删除、记录编辑、系统 hosts 导入及完整设置，阶段 5 的切换验收未完成。未安装或更新 Helper，未修改系统 hosts。
+
+2026-12-19 后续源码改动：GPUI 壳补上 Helper 状态与安装/更新入口（状态分类在 `crates/desktop-app/src/helper.rs`，侧栏展示状态并提供安装/更新、重新检查），未就绪时拒绝应用；见 `docs/gpui-migration-plan.md`。该改动没有重新生成、签名或公证 0.2.0 安装包，也没有做真实 Helper 安装/更新授权验收；现有 0.2.0 DMG 仍是上述早先快照。
+
+2026-12-19，版本提升为 `0.2.1`（`CFBundleVersion` 6），重新生成并公证 GPUI 安装包：包含 Helper 状态/安装/更新入口（未就绪时拒绝应用）、Profile 删除、记录编辑、系统 hosts 导入、批量删除、完整设置、全屏只读查看器和动态 Tray 菜单。`.app` 公证提交 `054cb24d-5e51-47fd-95ad-4d6c16e3a326`、DMG 公证提交 `c6706116-737d-487e-948b-373ccfb54be0` 均为 `Accepted`；DMG 与 `.app` 通过 `stapler validate`、Gatekeeper 检查，内部 CLI 版本为 `0.2.1`。DMG SHA-256 为 `d43b2cdd9cecb07629767f13ffec02327c8b9acb3d5174ba9874fd2bdad1c5e0`；构建通过 `cargo test --workspace`（含 34 项 desktop-app、24 项 GPUI 测试）、严格 Clippy（workspace）与 `cargo fmt --all -- --check`。未安装或更新 Helper，未修改系统 hosts；真实 macOS 的 Tray 动态菜单、全屏查看器交互、输入法与签名包 Helper 授权验收仍未进行。
+
+2026-12-19，实机复查 0.2.1 首次点击“安装/更新”报 `Operation not permitted`、再次点击才成功。统一日志显示 15:34:34.596 launchd 已移除旧 Helper，15:34:34.618 Background Task Management 仍以 `disposition=[enabled, allowed, notified]` 找到旧条目，随后 `registerAndReturnError` 返回 `SMAppServiceErrorDomain` code 1；15:35:01.217 同一路径（用户再次点击）时 disposition 已变为 disabled，注册提交成功，15:35:01.243 XPC 连接就绪并启动新 Helper。根因是 `unregisterWithCompletionHandler` 的 completion 早于 BTM 状态落定，不是签名或 XPC 校验失败。已在 `crates/system-client/native/macos.m` 对“原本为 Enabled 且注销后第一次注册遇到该瞬态错误”做同一次点击内的有界退避重试。
+
+2026-12-19，版本提升为 `0.2.2`（`CFBundleVersion` 7），重新打包并公证 GPUI 安装包，包含上述 Helper 首次更新重试修复。`.app` 公证提交 `3e53e298-229b-47e5-92dd-57859190bffb`、DMG 公证提交 `ef6e80d8-f155-40ca-98ce-34cd368cde73` 均为 `Accepted`；DMG 与内部 `.app` 通过 `stapler validate`、Gatekeeper 检查，内部 CLI 输出 `crab 0.2.2`，DMG SHA-256 为 `e5b59b751afacef92744c1d63dcbc054cd4876a704347dfeb23e2c6e37e96598`。打包过程中 Apple 时间戳服务短暂返回 `The timestamp service is not available.`，失败日志保留在 `dist/CrabHosts-0.2.2-gpui-dmg-attempt1.log` 与 `attempt2.log`，第 3 次完整尝试成功；最终日志为 `dist/CrabHosts-0.2.2-gpui-dmg.log`。未自动安装或更新本机 Helper，修复的签名包首次更新验收仍需实机完成。
 
 尚未覆盖：macOS 13 实机/VM、System Settings 撤销、重启持久性、Helper 更新和 x86_64/universal 包。2026-11-08 的开发签名包不作为正式发布验收。
 

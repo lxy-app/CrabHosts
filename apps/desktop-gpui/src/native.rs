@@ -1,10 +1,32 @@
 use async_channel::Sender;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayCommand {
     Open,
     Settings,
     Quit,
+    Apply,
+    SelectProfile(String),
+}
+
+/// One profile row of the dynamic Tray menu. The id is the stable Profile id
+/// used by activation, never the (renameable) display name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayProfile {
+    pub id: String,
+    pub name: String,
+    pub entry_count: usize,
+    pub selected: bool,
+    pub active: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayMenuState {
+    pub active_count: usize,
+    pub active_profile_names: String,
+    pub in_sync: bool,
+    pub activation_loaded: bool,
+    pub profiles: Vec<TrayProfile>,
 }
 
 pub(crate) fn tray_command_for_id(id: &str) -> Option<TrayCommand> {
@@ -12,7 +34,11 @@ pub(crate) fn tray_command_for_id(id: &str) -> Option<TrayCommand> {
         "open" => Some(TrayCommand::Open),
         "settings" => Some(TrayCommand::Settings),
         "quit" => Some(TrayCommand::Quit),
-        _ => None,
+        "apply" => Some(TrayCommand::Apply),
+        _ => id
+            .strip_prefix("profile:")
+            .filter(|id| !id.is_empty())
+            .map(|id| TrayCommand::SelectProfile(id.to_owned())),
     }
 }
 
@@ -22,6 +48,10 @@ pub struct TrayGuard;
 #[cfg(not(target_os = "macos"))]
 impl TrayGuard {
     pub fn set_visible(&self, _visible: bool) -> std::result::Result<(), String> {
+        Ok(())
+    }
+
+    pub fn set_menu(&self, _state: &TrayMenuState) -> std::result::Result<(), String> {
         Ok(())
     }
 }
@@ -50,7 +80,7 @@ pub fn system_reduce_motion() -> bool {
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{Sender, TrayCommand};
+    use super::{Sender, TrayCommand, TrayMenuState};
     use gpui::App;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,29 +90,108 @@ mod macos {
     static HELPER_BUSY: AtomicBool = AtomicBool::new(false);
 
     pub struct TrayGuard {
-        _tray: TrayIcon,
+        tray: TrayIcon,
     }
 
     impl TrayGuard {
         pub fn set_visible(&self, visible: bool) -> std::result::Result<(), String> {
-            self._tray
+            self.tray
                 .set_visible(visible)
                 .map_err(|error| format!("failed to change tray visibility: {error}"))
         }
+
+        /// Rebuilds the native menu from the controller snapshot. The menu
+        /// item callback ids carry stable Profile ids, so renaming a Profile
+        /// or changing the active set cannot select the wrong target.
+        pub fn set_menu(&self, state: &TrayMenuState) -> std::result::Result<(), String> {
+            let menu = build_menu(state)?;
+            self.tray.set_menu(Some(Box::new(menu)));
+            self.tray
+                .set_tooltip(Some(format!(
+                    "CrabHosts · 已启用 {} 个 Profile",
+                    state.active_count
+                )))
+                .map_err(|error| format!("failed to update tray tooltip: {error}"))
+        }
+    }
+
+    fn build_menu(state: &TrayMenuState) -> std::result::Result<Menu, String> {
+        let open = MenuItem::with_id("open", "打开 CrabHosts", true, None);
+        let settings = MenuItem::with_id("settings", "设置…", true, None);
+        let status = MenuItem::with_id(
+            "status",
+            format!(
+                "已启用 {} 个 Profile · {}",
+                state.active_count,
+                if state.in_sync {
+                    "已同步"
+                } else {
+                    "待应用"
+                }
+            ),
+            false,
+            None,
+        );
+        let switch_hint = MenuItem::with_id(
+            "switch-hint",
+            "切换编辑 Profile（不会写入系统）",
+            false,
+            None,
+        );
+        let apply = MenuItem::with_id(
+            "apply",
+            format!("应用启用组合（{} 个）…", state.active_count),
+            state.activation_loaded && !state.in_sync,
+            None,
+        );
+        let quit = MenuItem::with_id("quit", "退出 CrabHosts", true, None);
+
+        let menu = Menu::new();
+        menu.append_items(&[&open, &settings, &PredefinedMenuItem::separator(), &status])
+            .map_err(|error| format!("failed to create tray menu: {error}"))?;
+        if state.active_count > 0 {
+            let names = MenuItem::with_id(
+                "active-names",
+                format!("组合：{}", state.active_profile_names),
+                false,
+                None,
+            );
+            menu.append(&names)
+                .map_err(|error| format!("failed to append tray menu item: {error}"))?;
+        }
+        menu.append(&switch_hint)
+            .map_err(|error| format!("failed to append tray menu item: {error}"))?;
+        for profile in &state.profiles {
+            let prefix = match (profile.selected, profile.active) {
+                (true, true) => "编辑中 · 已启用 · ",
+                (true, false) => "编辑中 · ",
+                (false, true) => "已启用 · ",
+                (false, false) => "",
+            };
+            let item = MenuItem::with_id(
+                format!("profile:{}", profile.id),
+                format!("{prefix}{} · {} 条", profile.name, profile.entry_count),
+                true,
+                None,
+            );
+            menu.append(&item)
+                .map_err(|error| format!("failed to append tray menu item: {error}"))?;
+        }
+        menu.append_items(&[
+            &PredefinedMenuItem::separator(),
+            &apply,
+            &PredefinedMenuItem::separator(),
+            &quit,
+        ])
+        .map_err(|error| format!("failed to build tray menu: {error}"))?;
+        Ok(menu)
     }
 
     pub fn install_tray(
         _cx: &mut App,
         sender: Sender<TrayCommand>,
     ) -> std::result::Result<TrayGuard, String> {
-        let open = MenuItem::with_id("open", "打开 CrabHosts", true, None);
-        let settings = MenuItem::with_id("settings", "设置…", true, None);
-        let separator = PredefinedMenuItem::separator();
-        let quit = MenuItem::with_id("quit", "退出 CrabHosts", true, None);
-
-        let menu = Menu::new();
-        menu.append_items(&[&open, &settings, &separator, &quit])
-            .map_err(|error| format!("failed to create tray menu: {error}"))?;
+        let menu = build_menu(&TrayMenuState::default())?;
 
         let decoded =
             image::load_from_memory(include_bytes!("../../desktop/ui/assets/tray-macos.png"))
@@ -107,7 +216,7 @@ mod macos {
             }
         })));
 
-        Ok(TrayGuard { _tray: tray })
+        Ok(TrayGuard { tray })
     }
 
     pub fn install_quit_guard() -> std::result::Result<(), String> {
@@ -188,6 +297,14 @@ mod tests {
         assert_eq!(tray_command_for_id("open"), Some(TrayCommand::Open));
         assert_eq!(tray_command_for_id("settings"), Some(TrayCommand::Settings));
         assert_eq!(tray_command_for_id("quit"), Some(TrayCommand::Quit));
+        assert_eq!(tray_command_for_id("apply"), Some(TrayCommand::Apply));
+        assert_eq!(
+            tray_command_for_id("profile:11111111-2222-3333-4444-555555555555"),
+            Some(TrayCommand::SelectProfile(
+                "11111111-2222-3333-4444-555555555555".into()
+            ))
+        );
+        assert_eq!(tray_command_for_id("profile:"), None);
         assert_eq!(tray_command_for_id("unknown"), None);
     }
 }

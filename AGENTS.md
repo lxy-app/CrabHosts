@@ -5,9 +5,9 @@
 - `crates/core`: UI-independent model, validation, profile storage, device-local multi-profile activation, managed hosts blocks, backups, atomic writes, and privileged-plan verification.
 - `crates/system-client`: shared Rust client for desktop and CLI, plus the macOS XPC/SMAppService native bridge.
 - `crates/cli`: the `crab` binary and stable JSON automation contract.
-- `crates/desktop-app`: UI-independent desktop controller, preference/CLI-install/login-item modules, and the safety transactions shared by future desktop shells. Do not duplicate plan confirmation, activation, or preference transactions in a UI shell.
+- `crates/desktop-app`: UI-independent desktop controller, preference/CLI-install/login-item/Helper modules, and the safety transactions shared by future desktop shells. Do not duplicate plan confirmation, activation, or preference transactions in a UI shell.
 - `apps/desktop`: legacy Slint desktop shell with the fuller Tray/settings/Helper-install flows; retained as rollback. It depends on the shared client library rather than spawning the CLI.
-- `apps/desktop-gpui`: GPUI desktop shell, new neutral light/dark theme, and the desktop binary built by the 0.2.0 packaging scripts. Its Profile/记录/激活/预览/应用/偏好 flows are wired to `crates/desktop-app`, but Profile deletion, record editing, system-hosts import, full settings, and Helper install/status are not migrated yet. See `docs/gpui-migration-plan.md` before moving functionality into it.
+- `apps/desktop-gpui`: GPUI desktop shell, new neutral light/dark theme, and the desktop binary built by the 0.2.0 packaging scripts. Its Profile/记录/激活/删除/编辑/导入/预览/应用/偏好、Helper status/install/update、全屏差异查看 and dynamic Tray menu are wired to `crates/desktop-app`. GPUI UI test parity, native macOS acceptance, and removing the legacy Slint shell remain. See `docs/gpui-migration-plan.md` before moving functionality into it.
 - `apps/macos-helper`: signed root launchd executable; production writes use fixed `/etc/hosts` and never read CrabHosts path overrides.
 - `docs/macos-helper.md`: Helper signing, installation, threat model, and verification boundaries.
 - `docs/desktop-tray-settings.md`: Tray, settings, preference transactions, and native verification boundaries.

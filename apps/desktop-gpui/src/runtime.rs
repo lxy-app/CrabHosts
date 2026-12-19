@@ -1,19 +1,20 @@
 use gpui::{
-    App, AppContext, Bounds, Global, TaskExt, TitlebarOptions, WindowBounds, WindowHandle,
-    WindowId, WindowOptions, px, size,
+    App, AppContext, Bounds, Context, Global, TaskExt, TitlebarOptions, Window, WindowBounds,
+    WindowHandle, WindowId, WindowOptions, px, size,
 };
-use gpui_component::Root;
+use gpui_component::{Root, WindowExt as _};
 
 use crabhosts_desktop_app::DesktopController;
 
-use crate::app::PrototypeApp;
-use crate::native::{self, TrayCommand, TrayGuard};
+use crate::app::DesktopApp;
+use crate::native::{self, TrayCommand, TrayGuard, TrayMenuState};
 
 struct Runtime {
-    app: Option<gpui::Entity<PrototypeApp>>,
+    app: Option<gpui::Entity<DesktopApp>>,
     pending_controller: Option<DesktopController>,
     window: Option<WindowHandle<Root>>,
     tray: Option<TrayGuard>,
+    last_tray_state: Option<TrayMenuState>,
     quitting: bool,
 }
 
@@ -30,6 +31,7 @@ pub fn install(cx: &mut App, controller: DesktopController) -> Result<(), String
         pending_controller: Some(controller),
         window: None,
         tray: None,
+        last_tray_state: None,
         quitting: false,
     });
     cx.on_window_closed(handle_window_closed).detach();
@@ -59,8 +61,11 @@ pub fn open_main_window(cx: &mut App) {
                 .pending_controller
                 .take()
                 .expect("desktop controller must exist before opening the first window");
-            let app = cx.new(|cx| PrototypeApp::new(controller, window, cx));
+            let app = cx.new(|cx| DesktopApp::new(controller, window, cx));
             cx.global_mut::<Runtime>().app = Some(app.clone());
+            cx.observe(&app, |app, cx| sync_tray_menu(&app, cx))
+                .detach();
+            sync_tray_menu(&app, cx);
             app
         });
         let handle = WindowHandle::<Root>::new(window.window_handle().window_id());
@@ -90,13 +95,17 @@ pub fn open_main_window(cx: &mut App) {
 }
 
 pub fn sync_platform_preferences(cx: &mut App, show_tray: bool, reduce_motion: bool) {
-    let visibility = cx
-        .global::<Runtime>()
-        .tray
-        .as_ref()
-        .map(|tray| tray.set_visible(show_tray));
-    if let Some(Err(error)) = visibility {
-        log::error!("{error}");
+    // Headless window tests do not install the Runtime global. They still
+    // want preference transactions to exercise the same save/rollback path.
+    if cx.has_global::<Runtime>() {
+        let visibility = cx
+            .global::<Runtime>()
+            .tray
+            .as_ref()
+            .map(|tray| tray.set_visible(show_tray));
+        if let Some(Err(error)) = visibility {
+            log::error!("{error}");
+        }
     }
     cx.set_reduce_motion(reduce_motion);
 }
@@ -131,6 +140,51 @@ pub fn request_quit(cx: &mut App) {
     cx.quit();
 }
 
+fn sync_tray_menu(app: &gpui::Entity<DesktopApp>, cx: &mut App) {
+    let state = app.read(cx).tray_menu_state();
+    if cx.global::<Runtime>().last_tray_state.as_ref() == Some(&state) {
+        return;
+    }
+    let Some(tray) = cx.global::<Runtime>().tray.as_ref() else {
+        return;
+    };
+    if let Err(error) = tray.set_menu(&state) {
+        log::error!("failed to update the tray menu: {error}");
+        return;
+    }
+    cx.global_mut::<Runtime>().last_tray_state = Some(state);
+}
+
+/// Runs `f` with the main window and the DesktopApp entity when both exist.
+/// The dialog layer owns the foreground while it is open, so menu commands
+/// must not open a second layer underneath it.
+fn with_app_window(
+    cx: &mut App,
+    f: impl FnOnce(&mut DesktopApp, &mut Window, &mut Context<DesktopApp>),
+) {
+    let app = cx.global::<Runtime>().app.clone();
+    let handle = cx.global::<Runtime>().window;
+    let (Some(app), Some(handle)) = (app, handle) else {
+        return;
+    };
+    let _ = handle.update(cx, |_root, window, cx| {
+        app.update(cx, |app, cx| {
+            if window.has_active_dialog(cx) {
+                return;
+            }
+            f(app, window, cx);
+        });
+    });
+}
+
+/// The ⌘⇧F menu item and shortcut. It is a no-op outside the Profiles view
+/// and while a dialog is open, matching the Slint shell's guard.
+pub fn toggle_preview_viewer(cx: &mut App) {
+    with_app_window(cx, |app, window, cx| {
+        app.toggle_preview_viewer(window, cx);
+    });
+}
+
 fn handle_tray_command(command: TrayCommand, cx: &mut App) {
     match command {
         TrayCommand::Open => show_main_window(cx),
@@ -138,6 +192,19 @@ fn handle_tray_command(command: TrayCommand, cx: &mut App) {
             open_settings(cx);
         }
         TrayCommand::Quit => request_quit(cx),
+        TrayCommand::Apply => {
+            show_main_window(cx);
+            with_app_window(cx, |app, window, cx| {
+                app.request_apply_from_tray(window, cx);
+            });
+        }
+        TrayCommand::SelectProfile(id) => {
+            show_main_window(cx);
+            let app = cx.global::<Runtime>().app.clone();
+            if let Some(app) = app {
+                app.update(cx, |app, cx| app.select_profile_from_tray(&id, cx));
+            }
+        }
     }
 }
 
@@ -181,10 +248,10 @@ fn window_options(cx: &App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("CrabHosts — GPUI 原型".into()),
+            title: Some("CrabHosts".into()),
             ..Default::default()
         }),
-        app_id: Some("dev.crabhosts.desktop.gpui-prototype".into()),
+        app_id: Some("dev.crabhosts.desktop".into()),
         window_min_size: Some(size(px(900.0), px(620.0))),
         ..Default::default()
     }

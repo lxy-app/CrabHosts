@@ -9,6 +9,7 @@ use crabhosts_core::{
 };
 use crabhosts_system_client::SystemClient;
 
+use crate::helper::{self, HelperAction, HelperState, HelperStatus};
 use crate::login_item::{self, LoginItemStatus};
 use crate::preferences::DesktopPreferences;
 
@@ -55,6 +56,9 @@ pub enum ApplyAuthorization {
     Ready(AuthorizedApply),
     NoConfirmation,
     Busy,
+    HelperNotReady {
+        message: String,
+    },
     StateChanged {
         preview: PlanPreview,
         message: String,
@@ -129,12 +133,14 @@ pub struct DesktopController {
     activation_load_error: Option<String>,
     login_item_status: LoginItemStatus,
     confirmed_plan: Option<SystemPlan>,
+    helper_status: HelperStatus,
     helper_busy: bool,
 }
 
 impl DesktopController {
     pub fn new(storage: Storage) -> Self {
         let direct = uses_direct_storage(&storage);
+        let helper_status = helper::initial_status(&storage);
         let (mut preferences, preference_load_error) =
             match DesktopPreferences::load(storage.paths()) {
                 Ok(preferences) => (preferences, None),
@@ -168,6 +174,7 @@ impl DesktopController {
             activation_load_error: None,
             login_item_status,
             confirmed_plan: None,
+            helper_status,
             helper_busy: false,
         }
     }
@@ -222,11 +229,68 @@ impl DesktopController {
     }
 
     pub fn uses_direct_storage(&self) -> bool {
-        uses_direct_storage(&self.storage)
+        helper::uses_direct_storage(&self.storage)
     }
 
     pub fn helper_busy(&self) -> bool {
         self.helper_busy
+    }
+
+    pub fn helper_status(&self) -> &HelperStatus {
+        &self.helper_status
+    }
+
+    pub fn helper_state(&self) -> HelperState {
+        self.helper_status.state
+    }
+
+    /// Replaces the presentation state after a worker-thread probe finished.
+    pub fn set_helper_status(&mut self, status: HelperStatus) {
+        self.helper_status = status;
+    }
+
+    /// An apply needs a ready Helper, an intact activation file and no
+    /// in-flight Helper operation.
+    pub fn apply_allowed(&self) -> bool {
+        self.activation_load_error.is_none()
+            && !self.helper_busy
+            && self.helper_status.state.allows_apply()
+    }
+
+    /// Explains why an apply cannot start right now, for the confirmation
+    /// layer and for shells that disable their apply action.
+    pub fn apply_block_message(&self) -> Option<String> {
+        if self.helper_busy {
+            return Some("Helper 正在处理，请稍候。".into());
+        }
+        if self.helper_status.state.allows_apply() {
+            return None;
+        }
+        if self.helper_status.state == HelperState::Unsupported {
+            return Some("当前平台不支持此写入方式。".into());
+        }
+        Some("请先从侧栏安装或更新系统写入 Helper，再重新预览并确认应用。".into())
+    }
+
+    /// Starts an explicit install/update or recheck action. Only actionable
+    /// states get an action, and a second action cannot start while busy.
+    /// The caller runs the blocking operation on a worker and finishes with
+    /// [`DesktopController::finish_helper_action`].
+    pub fn begin_helper_action(&mut self) -> Option<HelperAction> {
+        if self.helper_busy || !self.helper_status.state.is_actionable() {
+            return None;
+        }
+        self.helper_busy = true;
+        Some(if self.helper_status.state.rechecks_only() {
+            HelperAction::Recheck
+        } else {
+            HelperAction::Register
+        })
+    }
+
+    pub fn finish_helper_action(&mut self, status: HelperStatus) {
+        self.helper_status = status;
+        self.helper_busy = false;
     }
 
     pub fn can_quit(&self) -> bool {
@@ -290,6 +354,21 @@ impl DesktopController {
                     .map(|profile| profile.name.clone())
             })
             .collect()
+    }
+
+    /// Whether the active combination already matches the system hosts.
+    /// Read-only: unlike `preview_active`, this never clears a pending
+    /// confirmation and never replaces the current preview.
+    pub fn active_set_in_sync(&self) -> bool {
+        if self.activation_load_error.is_some() {
+            return false;
+        }
+        plan_profiles(
+            &self.storage,
+            &self.document,
+            &self.activation.active_profile_ids,
+        )
+        .is_ok_and(|plan| !plan.changed)
     }
 
     pub fn selected_enabled_count(&self) -> usize {
@@ -759,6 +838,12 @@ impl DesktopController {
         if self.helper_busy {
             return ApplyAuthorization::Busy;
         }
+        if let Some(message) = self.apply_block_message() {
+            // A refused attempt invalidates any earlier confirmation: the
+            // user must preview and confirm again once the Helper is ready.
+            self.confirmed_plan = None;
+            return ApplyAuthorization::HelperNotReady { message };
+        }
         let Some(approved) = self.confirmed_plan.take() else {
             return ApplyAuthorization::NoConfirmation;
         };
@@ -1045,11 +1130,7 @@ pub fn draft_entry(ip: &str, hostnames: &str, comment: &str) -> crabhosts_core::
 }
 
 fn uses_direct_storage(storage: &Storage) -> bool {
-    if !cfg!(target_os = "macos") {
-        return true;
-    }
-    std::env::var_os(crabhosts_core::HOSTS_FILE_ENV).is_some()
-        || storage.paths().hosts_file != std::path::Path::new("/etc/hosts")
+    helper::uses_direct_storage(storage)
 }
 
 #[cfg(test)]
@@ -1206,6 +1287,166 @@ mod tests {
             hosts_sha256: String::new(),
         }));
         assert!(!app.helper_busy());
+    }
+
+    #[test]
+    fn helper_state_gates_apply_and_recheck_never_reinstalls() {
+        let hosts = "127.0.0.1 localhost\n";
+        let (_directory, storage) = fixture(hosts, vec![profile("dev", "10.0.0.2", "api.local")]);
+        let mut app = controller(storage.clone());
+        let profile_id = app.profile_views()[0].id.clone();
+        app.set_profile_active(&profile_id, true).unwrap();
+        assert!(app.helper_state().allows_apply());
+
+        app.set_helper_status(HelperStatus::new(HelperState::NotInstalled, "未安装"));
+        assert!(!app.apply_allowed());
+        assert!(app.apply_block_message().unwrap().contains("安装或更新"));
+        let request = app.request_apply();
+        assert!(request.confirmation.is_some());
+        let authorization = app.begin_apply();
+        let ApplyAuthorization::HelperNotReady { message } = authorization else {
+            panic!("an apply without a ready Helper must be refused");
+        };
+        assert!(message.contains("安装或更新"));
+        assert!(!app.helper_busy());
+        assert_eq!(
+            fs::read_to_string(storage.paths().hosts_file.clone()).unwrap(),
+            hosts
+        );
+        // The refused attempt revoked the earlier confirmation.
+        assert!(matches!(
+            app.begin_apply(),
+            ApplyAuthorization::HelperNotReady { .. }
+        ));
+
+        assert_eq!(app.begin_helper_action(), Some(HelperAction::Register));
+        assert!(app.helper_busy());
+        assert!(app.begin_helper_action().is_none());
+        assert!(matches!(app.begin_apply(), ApplyAuthorization::Busy));
+        app.finish_helper_action(HelperStatus::new(
+            HelperState::RequiresApproval,
+            "等待系统批准",
+        ));
+        assert!(!app.helper_busy());
+        assert_eq!(app.begin_helper_action(), Some(HelperAction::Recheck));
+        app.finish_helper_action(HelperStatus::new(HelperState::Ready, "已就绪"));
+        assert!(app.apply_allowed());
+        assert!(app.apply_block_message().is_none());
+
+        // Confirmation was revoked above, so a fresh preview is required.
+        assert!(matches!(
+            app.begin_apply(),
+            ApplyAuthorization::NoConfirmation
+        ));
+        assert!(app.request_apply().confirmation.is_some());
+        assert!(matches!(
+            app.begin_apply(),
+            ApplyAuthorization::Ready(AuthorizedApply { .. })
+        ));
+        assert!(app.helper_busy());
+        app.finish_apply(Ok(report_without_changes()));
+        assert!(!app.helper_busy());
+    }
+
+    #[test]
+    fn active_set_in_sync_is_a_read_only_probe() {
+        let hosts = "127.0.0.1 localhost\n";
+        let (_directory, storage) = fixture(hosts, vec![profile("dev", "10.0.0.2", "api.local")]);
+        let mut app = controller(storage.clone());
+        assert!(app.active_set_in_sync());
+        let profile_id = app.profile_views()[0].id.clone();
+        app.set_profile_active(&profile_id, true).unwrap();
+        assert!(!app.active_set_in_sync());
+
+        // A pending confirmation must survive the read-only Tray probe.
+        assert!(app.request_apply().confirmation.is_some());
+        assert!(!app.active_set_in_sync());
+        let authorization = app.begin_apply();
+        let ApplyAuthorization::Ready(apply) = authorization else {
+            panic!("the Tray in-sync probe must not revoke the confirmation");
+        };
+        let report = apply.execute().unwrap();
+        assert!(report.changed);
+        let message = app.finish_apply(Ok(report));
+        assert!(message.contains("备份 ID"));
+        assert!(app.active_set_in_sync());
+        let written = fs::read_to_string(storage.paths().hosts_file.clone()).unwrap();
+        assert!(written.contains("10.0.0.2\tapi.local"));
+        assert!(written.contains("# >>> CrabHosts managed"));
+    }
+
+    #[test]
+    fn delete_profile_requires_exact_name_and_clears_activation() {
+        let hosts = "127.0.0.1 localhost\n";
+        let (_directory, storage) = fixture(
+            hosts,
+            vec![
+                profile("dev", "10.0.0.2", "api.local"),
+                profile("work", "10.0.0.3", "work.local"),
+            ],
+        );
+        let mut app = controller(storage.clone());
+        let dev_id = app.profile_views()[0].id.clone();
+        app.set_profile_active(&dev_id, true).unwrap();
+
+        assert!(app.delete_profile("dev", "Dev").is_err());
+        assert!(app.delete_profile("dev", "").is_err());
+        assert_eq!(app.document().profiles.len(), 2);
+        assert!(app.activation().is_active(&dev_id));
+
+        let report = app.delete_profile("dev", "dev").unwrap();
+        assert_eq!(report.name, "dev");
+        assert!(report.activation_warning.is_none());
+        assert_eq!(app.document().profiles.len(), 1);
+        assert_eq!(app.document().profiles[0].name, "work");
+        assert!(!app.activation().is_active(&dev_id));
+        assert_eq!(
+            fs::read_to_string(storage.paths().hosts_file.clone()).unwrap(),
+            hosts
+        );
+        assert!(storage.backups().list().unwrap().is_empty());
+        assert!(app.delete_profile("dev", "dev").is_err());
+
+        let reloaded = controller(storage);
+        assert_eq!(reloaded.document().profiles.len(), 1);
+        assert!(!reloaded.activation().is_active(&dev_id));
+    }
+
+    #[test]
+    fn import_from_system_hosts_merges_only_into_the_selected_profile() {
+        let hosts = "127.0.0.1 localhost\n10.0.0.3 imported.local\n";
+        let (_directory, storage) = fixture(hosts, vec![profile("dev", "10.0.0.2", "api.local")]);
+        let mut app = controller(storage.clone());
+        let before = app.entry_views().len();
+
+        let report = app.import_from_system_hosts().unwrap();
+        assert_eq!(report.profile_name, "dev");
+        assert!(report.merged > 0);
+        assert!(app.entry_views().len() >= before);
+        assert!(
+            app.entry_views()
+                .iter()
+                .any(|entry| entry.hostnames.contains("imported.local"))
+        );
+        assert_eq!(
+            fs::read_to_string(storage.paths().hosts_file.clone()).unwrap(),
+            hosts
+        );
+
+        fs::write(storage.paths().hosts_file.clone(), "").unwrap();
+        assert!(app.import_from_system_hosts().is_err());
+    }
+
+    fn report_without_changes() -> ApplyReport {
+        ApplyReport {
+            operation: "apply_profiles".into(),
+            source: "none".into(),
+            profile_ids: Vec::new(),
+            profile_names: Vec::new(),
+            changed: false,
+            backup_id: None,
+            hosts_sha256: String::new(),
+        }
     }
 
     #[test]
