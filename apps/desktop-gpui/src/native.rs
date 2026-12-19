@@ -88,6 +88,7 @@ mod macos {
     use tray_icon::{TrayIcon, TrayIconBuilder, TrayIconId};
 
     static HELPER_BUSY: AtomicBool = AtomicBool::new(false);
+    const TRAY_ICON_SCALE_FACTOR: f64 = 2.0;
 
     pub struct TrayGuard {
         tray: TrayIcon,
@@ -187,19 +188,29 @@ mod macos {
         Ok(menu)
     }
 
-    pub fn install_tray(
-        _cx: &mut App,
-        sender: Sender<TrayCommand>,
-    ) -> std::result::Result<TrayGuard, String> {
-        let menu = build_menu(&TrayMenuState::default())?;
-
+    fn load_tray_icon() -> std::result::Result<tray_icon::Icon, String> {
         let decoded =
             image::load_from_memory(include_bytes!("../../desktop/ui/assets/tray-macos.png"))
                 .map_err(|error| format!("failed to decode tray icon: {error}"))?
                 .to_rgba8();
         let (width, height) = decoded.dimensions();
-        let icon = tray_icon::Icon::from_rgba(decoded.into_raw(), width, height)
-            .map_err(|error| format!("invalid tray icon pixels: {error}"))?;
+        // The shared asset contains 2x Retina pixels. Without this explicit scale,
+        // tray-icon treats it as 48x36 points and enlarges it to the menu-bar cap.
+        tray_icon::Icon::from_rgba_with_scale(
+            decoded.into_raw(),
+            width,
+            height,
+            TRAY_ICON_SCALE_FACTOR,
+        )
+        .map_err(|error| format!("invalid tray icon pixels: {error}"))
+    }
+
+    pub fn install_tray(
+        _cx: &mut App,
+        sender: Sender<TrayCommand>,
+    ) -> std::result::Result<TrayGuard, String> {
+        let menu = build_menu(&TrayMenuState::default())?;
+        let icon = load_tray_icon()?;
 
         let tray = TrayIconBuilder::new()
             .with_id(TrayIconId::new("crabhosts-tray"))
@@ -280,6 +291,31 @@ mod macos {
 
     pub fn system_reduce_motion() -> bool {
         objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{TRAY_ICON_SCALE_FACTOR, load_tray_icon};
+
+        const TRAY_ICON_PIXEL_DIMENSIONS: (u32, u32) = (48, 36);
+
+        #[test]
+        fn embedded_tray_icon_has_2x_retina_geometry() {
+            let decoded =
+                image::load_from_memory(include_bytes!("../../desktop/ui/assets/tray-macos.png"))
+                    .unwrap()
+                    .to_rgba8();
+            assert_eq!(decoded.dimensions(), TRAY_ICON_PIXEL_DIMENSIONS);
+            assert_eq!(TRAY_ICON_SCALE_FACTOR, 2.0);
+            assert_eq!(
+                (
+                    f64::from(decoded.width()) / TRAY_ICON_SCALE_FACTOR,
+                    f64::from(decoded.height()) / TRAY_ICON_SCALE_FACTOR,
+                ),
+                (24.0, 18.0)
+            );
+            load_tray_icon().unwrap();
+        }
     }
 }
 

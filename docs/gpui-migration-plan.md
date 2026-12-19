@@ -393,3 +393,9 @@ apps/desktop               最终由 GPUI 壳接管；切换后删除 Slint 文�
 - 版本提升为 `0.2.2`（`CFBundleVersion` 7），重新运行 `scripts/package-dmg.sh`；0.2.2 的桌面端包含 `crates/system-client/native/macos.m` 中对 Helper 注销后首次注册遇到 `SMAppServiceErrorDomain` code 1 的同一点击内有界退避重试。
 - `.app` 公证提交 `3e53e298-229b-47e5-92dd-57859190bffb`、DMG 公证提交 `ef6e80d8-f155-40ca-98ce-34cd368cde73` 均为 `Accepted`；DMG 与内部 `.app` 通过 `stapler validate`、Gatekeeper 检查，内部 CLI 输出 `crab 0.2.2`，DMG SHA-256 为 `e5b59b751afacef92744c1d63dcbc054cd4876a704347dfeb23e2c6e37e96598`；`dist/CrabHosts-0.2.2-macos-arm64.dmg.sha256` 已写入。
 - 打包时 Apple 时间戳服务两次短暂返回 `The timestamp service is not available.`；保留失败日志后重试，第 3 次完整尝试成功。未自动安装或更新 Helper，未修改系统 hosts；签名包首次更新验收仍需实机完成。
+
+### 2026-12-19：0.2.2 Tray Retina 图标重打包
+
+- 保持 `0.2.2`（`CFBundleVersion` 7）不变，加入 GPUI Tray 图标显式 2× 缩放修复，重新生成签名 `.app` 和 DMG；此次产物替代上方同版本的先前本地构建。
+- 首次签名遇到 Apple 时间戳服务暂不可用，完整重试后 `.app` 公证提交 `2a4a436f-9114-4504-870f-c9cc7490c632` 为 `Accepted`。沙箱禁止 `newfs_apfs` 访问原始磁盘设备导致首次 DMG 创建失败，授权后从已公证 `.app` 继续制作；DMG 公证提交 `bfbab002-0470-48f3-8f65-21440c42d05e` 为 `Accepted`。
+- DMG 与挂载后的 `.app` 均通过 `stapler validate`、严格签名验证和 Gatekeeper 检查，内部 CLI 输出 `crab 0.2.2`。最终 DMG SHA-256 为 `ebd7e84e8d096bc0b649d1ca81fff88087246f50829fa6bb87fa448f531b07cf`，对应 `.sha256` 已更新；未自动安装应用、安装或更新 Helper，也未修改系统 hosts。

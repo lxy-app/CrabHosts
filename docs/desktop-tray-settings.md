@@ -127,3 +127,5 @@ CLI 安装器单元测试只使用临时 home 和应用包 fixture，覆盖首�
 - Tray 菜单项使用稳定 Profile id（`profile:<id>`），名称可改但 id 不变；“应用启用组合…”只显示主窗口并走主窗口的 `request_apply` 确认层和 `plan_id` 校验，不直接写入。
 - 菜单随桌面状态变化通过 `cx.observe` 重建；dialog 打开时 Tray 的 profile/apply 命令不产生叠加确认层，设置与退出保持原有入口。
 - 已通过 `tray_command_for_id` 映射测试（open/settings/apply/profile id/空 id/unknown）。真实菜单栏显示、鼠标命中、深浅色外观和窗口恢复仍需原生 macOS 验收。
+- GPUI Tray 复用 48×36 的 2× Retina 资源，并通过 `Icon::from_rgba_with_scale(..., 2.0)` 按 24×18pt 显示；回归测试固定像素尺寸和缩放比例，避免默认 1× 解释将图标放大到菜单栏高度上限。
+- 修复后的 0.2.2 安装包已重新签名、公证并附加票据：`.app` 提交 `2a4a436f-9114-4504-870f-c9cc7490c632`、DMG 提交 `bfbab002-0470-48f3-8f65-21440c42d05e` 均为 `Accepted`，DMG 与挂载后的 `.app` 均通过 Gatekeeper、签名及票据复验。DMG SHA-256 为 `ebd7e84e8d096bc0b649d1ca81fff88087246f50829fa6bb87fa448f531b07cf`；真实菜单栏图标视觉对比仍需启动新包验收。
