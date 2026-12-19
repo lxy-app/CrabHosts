@@ -27,6 +27,8 @@ use gpui_kit_assets::IconName;
 use crate::theme::Tokens;
 use crate::{native, runtime, theme, widgets};
 
+mod search;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Profiles,
@@ -63,6 +65,7 @@ const IP_COLUMN: Pixels = px(132.);
 const COMMENT_COLUMN: Pixels = px(140.);
 const STATE_COLUMN: Pixels = px(44.);
 const ACTION_COLUMN: Pixels = px(56.);
+const ENTRY_LIST_MAX_HEIGHT: f32 = 360.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ViewerTab {
@@ -96,10 +99,13 @@ pub struct DesktopApp {
     status: SharedString,
     status_kind: StatusKind,
     profiles_scroll: ScrollHandle,
+    entries_scroll: ScrollHandle,
     profile_name_input: Entity<InputState>,
     ip_input: Entity<InputState>,
     hostnames_input: Entity<InputState>,
     comment_input: Entity<InputState>,
+    profile_search_input: Entity<InputState>,
+    global_search_input: Entity<InputState>,
     edit_ip_input: Entity<InputState>,
     edit_hostnames_input: Entity<InputState>,
     edit_comment_input: Entity<InputState>,
@@ -109,6 +115,11 @@ pub struct DesktopApp {
     delete_target: Option<DeleteProfileTarget>,
     delete_error: Option<String>,
     selected_entries: HashSet<String>,
+    global_search_open: bool,
+    global_search_active: usize,
+    global_search_scroll: ScrollHandle,
+    global_search_return_focus: Option<FocusHandle>,
+    located_entry: Option<String>,
     viewer: Option<PreviewViewer>,
     viewer_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -123,6 +134,10 @@ impl DesktopApp {
             cx.new(|cx| InputState::new(window, cx).placeholder("api.local admin.local"));
         let comment_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("本地开发（可选）"));
+        let profile_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索当前 Profile 的域名或 IP"));
+        let global_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("输入域名或 IP，搜索全部 Profile"));
         let edit_ip_input = cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1"));
         let edit_hostnames_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("api.local web.local"));
@@ -164,6 +179,32 @@ impl DesktopApp {
                 },
             ));
         }
+        subscriptions.push(cx.subscribe_in(
+            &profile_search_input,
+            window,
+            |this: &mut Self,
+             _state: &Entity<InputState>,
+             event: &InputEvent,
+             _window: &mut Window,
+             cx: &mut Context<Self>| {
+                if matches!(event, InputEvent::Change) {
+                    this.profile_search_changed(cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &global_search_input,
+            window,
+            |this: &mut Self,
+             _state: &Entity<InputState>,
+             event: &InputEvent,
+             window: &mut Window,
+             cx: &mut Context<Self>| match event {
+                InputEvent::Change => this.global_search_changed(cx),
+                InputEvent::PressEnter { .. } => this.open_active_global_result(window, cx),
+                _ => {}
+            },
+        ));
         subscriptions.push(cx.subscribe_in(
             &delete_confirm_input,
             window,
@@ -217,10 +258,13 @@ impl DesktopApp {
             status: status.into(),
             status_kind,
             profiles_scroll: ScrollHandle::new(),
+            entries_scroll: ScrollHandle::new(),
             profile_name_input,
             ip_input,
             hostnames_input,
             comment_input,
+            profile_search_input,
+            global_search_input,
             edit_ip_input,
             edit_hostnames_input,
             edit_comment_input,
@@ -230,6 +274,11 @@ impl DesktopApp {
             delete_target: None,
             delete_error: None,
             selected_entries: HashSet::new(),
+            global_search_open: false,
+            global_search_active: 0,
+            global_search_scroll: ScrollHandle::new(),
+            global_search_return_focus: None,
+            located_entry: None,
             viewer: None,
             viewer_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -270,7 +319,12 @@ impl DesktopApp {
         }
     }
 
-    pub(crate) fn select_profile_from_tray(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn select_profile_from_tray(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(name) = self
             .controller
             .document()
@@ -282,7 +336,7 @@ impl DesktopApp {
             return;
         };
         self.page = Page::Profiles;
-        self.select_profile(&name, cx);
+        self.select_profile(&name, window, cx);
     }
 
     pub(crate) fn request_apply_from_tray(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -413,6 +467,8 @@ impl DesktopApp {
             Ok(()) => {
                 self.preview = None;
                 self.selected_entries.clear();
+                self.located_entry = None;
+                self.entries_scroll.scroll_to_item(0);
                 let profile_count = self.controller.document().profiles.len();
                 self.set_status(format!("已重新加载 {profile_count} 个 Profile。"), cx);
             }
@@ -420,8 +476,9 @@ impl DesktopApp {
         }
     }
 
-    fn select_profile(&mut self, name: &str, cx: &mut Context<Self>) {
+    fn select_profile(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.selected_entries.clear();
+        self.clear_profile_search(window, cx);
         match self.controller.select_profile(name) {
             Ok(()) => {
                 self.set_status(format!("当前编辑 Profile：{name}"), cx);
@@ -448,11 +505,17 @@ impl DesktopApp {
         }
     }
 
-    fn create_profile_from_name(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
+    fn create_profile_from_name(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match self.controller.create_profile(name, false) {
             Ok(report) => {
                 self.preview = None;
                 self.selected_entries.clear();
+                self.clear_profile_search(window, cx);
                 self.set_status(
                     format!(
                         "已创建 Profile {:?}（{} 条记录）。Profile 编辑不会自动修改系统 hosts。",
@@ -490,7 +553,7 @@ impl DesktopApp {
                     let success = Rc::new(Cell::new(false));
                     let success_for_update = Rc::clone(&success);
                     weak.update(cx, |this, cx| {
-                        success_for_update.set(this.create_profile_from_name(&name, cx));
+                        success_for_update.set(this.create_profile_from_name(&name, window, cx));
                     })
                     .ok();
                     if success.get() {
@@ -508,6 +571,7 @@ impl DesktopApp {
         match self.controller.add_entry(&ip, &hostnames, &comment) {
             Ok(name) => {
                 self.selected_entries.clear();
+                self.clear_profile_search(window, cx);
                 self.ip_input
                     .update(cx, |state, cx| state.set_value("", window, cx));
                 self.hostnames_input
@@ -565,6 +629,9 @@ impl DesktopApp {
                         match this.controller.remove_entries(std::slice::from_ref(&id)) {
                             Ok(removed) => {
                                 this.selected_entries.remove(&id);
+                                if this.located_entry.as_deref() == Some(id.as_str()) {
+                                    this.located_entry = None;
+                                }
                                 this.preview = None;
                                 this.set_status(
                                     format!("已从 Profile 删除 {removed} 条记录；系统 hosts 与备份未修改。"),
@@ -710,6 +777,9 @@ impl DesktopApp {
             Ok(()) => {
                 self.edit_target = None;
                 self.edit_error = None;
+                self.selected_entries.clear();
+                self.located_entry = None;
+                self.entries_scroll.scroll_to_item(0);
                 self.preview = None;
                 self.set_status(
                     format!(
@@ -957,8 +1027,7 @@ impl DesktopApp {
         self.selected_entries.clear();
         if selected {
             self.selected_entries.extend(
-                self.controller
-                    .entry_views()
+                self.visible_entry_views(cx)
                     .into_iter()
                     .map(|entry| entry.id),
             );
@@ -1012,6 +1081,9 @@ impl DesktopApp {
                             Ok(removed) => {
                                 for id in &ids {
                                     this.selected_entries.remove(id);
+                                    if this.located_entry.as_deref() == Some(id.as_str()) {
+                                        this.located_entry = None;
+                                    }
                                 }
                                 this.preview = None;
                                 this.set_status(
@@ -1439,6 +1511,19 @@ impl DesktopApp {
                     ),
             )
             .child(
+                div().px(px(12.)).pb(px(8.)).child(
+                    Button::new("open-global-search")
+                        .outline()
+                        .w_full()
+                        .icon(IconName::Search)
+                        .label("搜索全部解析")
+                        .tooltip("搜索全部 Profile（⌘K / Ctrl K）")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_global_search(window, cx);
+                        })),
+                ),
+            )
+            .child(
                 div()
                     .flex()
                     .items_center()
@@ -1561,11 +1646,11 @@ impl DesktopApp {
                                         }
                                         children
                                     })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                    .on_click(cx.listener(move |this, _, window, cx| {
                                         // The profile list is the navigation:
                                         // choosing a profile shows its records.
                                         this.page = Page::Profiles;
-                                        this.select_profile(&select_name, cx);
+                                        this.select_profile(&select_name, window, cx);
                                     })),
                             )
                             .child(
@@ -1752,7 +1837,10 @@ impl DesktopApp {
     fn render_profiles(&self, tokens: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
         let profiles = self.controller.profile_views();
         let selected = profiles.iter().find(|profile| profile.selected).cloned();
-        let entries = self.controller.entry_views();
+        let entries = self.visible_entry_views(cx);
+        let total_entry_count = self.controller.entry_views().len();
+        let search_query = self.profile_search_query(cx);
+        let search_active = !search_query.is_empty();
         let selected_count = entries
             .iter()
             .filter(|entry| self.selected_entries.contains(&entry.id))
@@ -1897,7 +1985,11 @@ impl DesktopApp {
                             .child(widgets::section_title("records-title", "记录", tokens))
                             .child(widgets::chip(
                                 "records-count",
-                                format!("{entry_count} 条"),
+                                if search_active {
+                                    format!("{entry_count} / {total_entry_count} 条")
+                                } else {
+                                    format!("{entry_count} 条")
+                                },
                                 tokens.text_secondary,
                                 tokens.hover,
                             ))
@@ -1913,23 +2005,39 @@ impl DesktopApp {
                                 )
                             }),
                     )
-                    .child(widgets::caption_text(
-                        "records-enabled",
-                        format!("{enabled_count} 条启用"),
-                        tokens,
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(self.render_profile_search(tokens, cx))
+                            .child(widgets::caption_text(
+                                "records-enabled",
+                                format!("{enabled_count} 条启用"),
+                                tokens,
+                            )),
+                    ),
             );
 
             if entries.is_empty() {
-                records = records.child(div().border_t_1().border_color(tokens.border).child(
-                    widgets::empty_state(
-                        "no-entries",
-                        IconName::Inbox,
-                        "这个 Profile 还没有记录",
-                        "在上方填写 IP 和 Hostname，添加第一条记录。",
-                        tokens,
-                    ),
-                ));
+                if search_active && total_entry_count > 0 {
+                    records = records.child(
+                        div()
+                            .border_t_1()
+                            .border_color(tokens.border)
+                            .child(self.render_profile_search_empty(tokens, cx)),
+                    );
+                } else {
+                    records = records.child(div().border_t_1().border_color(tokens.border).child(
+                        widgets::empty_state(
+                            "no-entries",
+                            IconName::Inbox,
+                            "这个 Profile 还没有记录",
+                            "在上方填写 IP 和 Hostname，添加第一条记录。",
+                            tokens,
+                        ),
+                    ));
+                }
             } else {
                 records = records
                     .child(
@@ -1985,165 +2093,201 @@ impl DesktopApp {
                             )
                             .child(div().w(ACTION_COLUMN).flex_shrink_0()),
                     )
-                    .children(entries.into_iter().enumerate().map(|(index, entry)| {
-                        let entry_id = entry.id.clone();
-                        let toggle_id = entry.id.clone();
-                        let select_id = entry.id.clone();
-                        let delete_entry = entry.clone();
-                        let edit_entry = entry.clone();
-                        let select_label = entry.hostnames.clone();
-                        let row_group = format!("entry-row-{entry_id}");
-                        let is_last = index + 1 == entry_count;
-                        let value_color = if entry.enabled {
-                            tokens.text
-                        } else {
-                            tokens.text_muted
-                        };
-                        let hostnames = entry.hostnames.clone();
-                        let comment = if entry.comment.is_empty() {
-                            "—".to_owned()
-                        } else {
-                            entry.comment.clone()
-                        };
-                        let comment_tooltip = entry.comment.clone();
-
+                    .child(
                         div()
-                            .id(row_group.clone())
-                            .group(row_group.clone())
+                            .id("entry-list")
                             .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .h(if compact { px(36.) } else { px(44.) })
-                            .px(px(16.))
-                            .when(!is_last, |this| {
-                                this.border_b_1().border_color(tokens.border)
-                            })
-                            .hover(|this| this.bg(tokens.hover))
-                            .child(
+                            .flex_col()
+                            .flex_grow(1.)
+                            .flex_shrink(0.)
+                            .max_h(px(ENTRY_LIST_MAX_HEIGHT))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.entries_scroll)
+                            .children(entries.into_iter().enumerate().map(|(index, entry)| {
+                                let entry_id = entry.id.clone();
+                                let toggle_id = entry.id.clone();
+                                let select_id = entry.id.clone();
+                                let delete_entry = entry.clone();
+                                let edit_entry = entry.clone();
+                                let select_label = entry.hostnames.clone();
+                                let row_group = format!("entry-row-{entry_id}");
+                                let is_last = index + 1 == entry_count;
+                                let is_search_target =
+                                    self.located_entry.as_deref() == Some(entry_id.as_str());
+                                let value_color = if entry.enabled {
+                                    tokens.text
+                                } else {
+                                    tokens.text_muted
+                                };
+                                let hostnames = entry.hostnames.clone();
+                                let comment = if entry.comment.is_empty() {
+                                    "—".to_owned()
+                                } else {
+                                    entry.comment.clone()
+                                };
+                                let comment_tooltip = entry.comment.clone();
+
                                 div()
-                                    .w(SELECT_COLUMN)
-                                    .flex_shrink_0()
+                                    .id(row_group.clone())
+                                    .group(row_group.clone())
                                     .flex()
-                                    .justify_center()
-                                    .child(
-                                        Checkbox::new(format!("select-entry-{entry_id}"))
-                                            .small()
-                                            .checked(self.selected_entries.contains(&entry_id))
-                                            .accessibility_label(format!("选择 {select_label}"))
-                                            .on_change(cx.listener(move |this, checked, _, cx| {
-                                                this.toggle_entry_selected(
-                                                    &select_id, *checked, cx,
-                                                );
-                                            })),
-                                    ),
-                            )
-                            .child(
-                                div().w(IP_COLUMN).flex_shrink_0().child(
-                                    widgets::mono_text(
-                                        format!("entry-ip-{entry_id}"),
-                                        entry.address.clone(),
-                                        &mono,
-                                        tokens,
-                                    )
-                                    .text_color(value_color),
-                                ),
-                            )
-                            .child(
-                                div()
-                                    .id(format!("entry-hostnames-cell-{entry_id}"))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .when(hostnames.chars().count() > 40, |this| {
-                                        this.tooltip(move |window, cx| {
-                                            Tooltip::new(hostnames.clone()).build(window, cx)
-                                        })
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .h(if compact { px(36.) } else { px(44.) })
+                                    .flex_shrink_0()
+                                    .px(px(16.))
+                                    .when(!is_last, |this| {
+                                        this.border_b_1().border_color(tokens.border)
                                     })
-                                    .child(widgets::truncated(
-                                        widgets::mono_text(
-                                            format!("entry-hostnames-{entry_id}"),
-                                            entry.hostnames.clone(),
+                                    .when(is_search_target, |this| {
+                                        this.bg(tokens.selected)
+                                            .border_l_2()
+                                            .border_color(tokens.primary)
+                                    })
+                                    .hover(|this| this.bg(tokens.hover))
+                                    .child(
+                                        div()
+                                            .w(SELECT_COLUMN)
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .justify_center()
+                                            .child(
+                                                Checkbox::new(format!("select-entry-{entry_id}"))
+                                                    .small()
+                                                    .checked(
+                                                        self.selected_entries.contains(&entry_id),
+                                                    )
+                                                    .accessibility_label(format!(
+                                                        "选择 {select_label}"
+                                                    ))
+                                                    .on_change(cx.listener(
+                                                        move |this, checked, _, cx| {
+                                                            this.toggle_entry_selected(
+                                                                &select_id, *checked, cx,
+                                                            );
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                                    .child(div().w(IP_COLUMN).flex_shrink_0().child(
+                                        search::highlighted_mono(
+                                            &format!("entry-ip-{entry_id}"),
+                                            &entry.address,
+                                            &search_query,
                                             &mono,
                                             tokens,
-                                        )
-                                        .text_color(value_color),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .id(format!("entry-comment-cell-{entry_id}"))
-                                    .w(COMMENT_COLUMN)
-                                    .flex_shrink_0()
-                                    .min_w_0()
-                                    .when(comment_tooltip.chars().count() > 10, |this| {
-                                        this.tooltip(move |window, cx| {
-                                            Tooltip::new(comment_tooltip.clone()).build(window, cx)
-                                        })
-                                    })
-                                    .child(widgets::truncated(widgets::secondary_text(
-                                        format!("entry-comment-{entry_id}"),
-                                        comment,
-                                        tokens,
-                                    ))),
-                            )
-                            .child(
-                                div()
-                                    .w(STATE_COLUMN)
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .justify_center()
+                                            value_color,
+                                        ),
+                                    ))
                                     .child(
-                                        Switch::new(format!("entry-enabled-{entry_id}"))
-                                            .small()
-                                            .checked(entry.enabled)
-                                            .accessibility_label(format!(
-                                                "启用记录 {} {}",
-                                                entry.address, entry.hostnames
-                                            ))
-                                            .on_change(cx.listener(move |this, checked, _, cx| {
-                                                this.set_entry_enabled(&toggle_id, *checked, cx);
-                                            })),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .w(ACTION_COLUMN)
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .justify_end()
-                                    .gap(px(2.))
-                                    .child(
-                                        Button::new(format!("edit-entry-{entry_id}"))
-                                            .small()
-                                            .ghost()
-                                            .icon(Icon::new(IconName::PencilLine).size(px(14.)))
-                                            .tooltip("编辑记录")
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.open_edit_entry_dialog(
-                                                    &edit_entry,
-                                                    window,
-                                                    cx,
-                                                );
-                                            })),
+                                        div()
+                                            .id(format!("entry-hostnames-cell-{entry_id}"))
+                                            .flex_1()
+                                            .min_w_0()
+                                            .when(hostnames.chars().count() > 40, |this| {
+                                                this.tooltip(move |window, cx| {
+                                                    Tooltip::new(hostnames.clone())
+                                                        .build(window, cx)
+                                                })
+                                            })
+                                            .child(search::highlighted_mono(
+                                                &format!("entry-hostnames-{entry_id}"),
+                                                &entry.hostnames,
+                                                &search_query,
+                                                &mono,
+                                                tokens,
+                                                value_color,
+                                            )),
                                     )
                                     .child(
-                                        Button::new(format!("delete-entry-{entry_id}"))
-                                            .small()
-                                            .ghost()
-                                            .icon(Icon::new(IconName::Trash).size(px(14.)))
-                                            .group_hover(row_group, |style| {
-                                                style.text_color(tokens.danger)
+                                        div()
+                                            .id(format!("entry-comment-cell-{entry_id}"))
+                                            .w(COMMENT_COLUMN)
+                                            .flex_shrink_0()
+                                            .min_w_0()
+                                            .when(comment_tooltip.chars().count() > 10, |this| {
+                                                this.tooltip(move |window, cx| {
+                                                    Tooltip::new(comment_tooltip.clone())
+                                                        .build(window, cx)
+                                                })
                                             })
-                                            .tooltip("删除记录")
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.open_delete_entry_dialog(
-                                                    &delete_entry,
-                                                    window,
-                                                    cx,
-                                                );
-                                            })),
-                                    ),
-                            )
-                    }));
+                                            .child(widgets::truncated(widgets::secondary_text(
+                                                format!("entry-comment-{entry_id}"),
+                                                comment,
+                                                tokens,
+                                            ))),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(STATE_COLUMN)
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .justify_center()
+                                            .child(
+                                                Switch::new(format!("entry-enabled-{entry_id}"))
+                                                    .small()
+                                                    .checked(entry.enabled)
+                                                    .accessibility_label(format!(
+                                                        "启用记录 {} {}",
+                                                        entry.address, entry.hostnames
+                                                    ))
+                                                    .on_change(cx.listener(
+                                                        move |this, checked, _, cx| {
+                                                            this.set_entry_enabled(
+                                                                &toggle_id, *checked, cx,
+                                                            );
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(ACTION_COLUMN)
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .justify_end()
+                                            .gap(px(2.))
+                                            .child(
+                                                Button::new(format!("edit-entry-{entry_id}"))
+                                                    .small()
+                                                    .ghost()
+                                                    .icon(
+                                                        Icon::new(IconName::PencilLine)
+                                                            .size(px(14.)),
+                                                    )
+                                                    .tooltip("编辑记录")
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            this.open_edit_entry_dialog(
+                                                                &edit_entry,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    )),
+                                            )
+                                            .child(
+                                                Button::new(format!("delete-entry-{entry_id}"))
+                                                    .small()
+                                                    .ghost()
+                                                    .icon(Icon::new(IconName::Trash).size(px(14.)))
+                                                    .group_hover(row_group, |style| {
+                                                        style.text_color(tokens.danger)
+                                                    })
+                                                    .tooltip("删除记录")
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            this.open_delete_entry_dialog(
+                                                                &delete_entry,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    )),
+                                            ),
+                                    )
+                            })),
+                    );
             }
 
             page = page
@@ -2395,6 +2539,9 @@ impl DesktopApp {
     }
 
     fn open_preview_viewer(&mut self, tab: ViewerTab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.global_search_open {
+            return;
+        }
         let diff = self
             .preview
             .as_ref()
@@ -3519,6 +3666,9 @@ impl Render for DesktopApp {
             .viewer
             .as_ref()
             .map(|viewer| self.render_viewer(&tokens, viewer, cx).into_any_element());
+        let global_search_overlay = self
+            .global_search_open
+            .then(|| self.render_global_search(&tokens, cx).into_any_element());
 
         let mut root = div()
             .flex()
@@ -3538,6 +3688,9 @@ impl Render for DesktopApp {
             );
         if let Some(viewer_overlay) = viewer_overlay {
             root = root.child(viewer_overlay);
+        }
+        if let Some(global_search_overlay) = global_search_overlay {
+            root = root.child(global_search_overlay);
         }
         root
     }
@@ -3624,6 +3777,271 @@ mod tests {
             window.refresh();
         });
         vcx.run_until_parked();
+    }
+
+    #[gpui::test]
+    async fn profile_search_filters_rows_and_clears_hidden_batch_selection(
+        cx: &mut TestAppContext,
+    ) {
+        let hosts = "127.0.0.1 localhost\n";
+        let (directory, mut controller) = fixture(hosts);
+        controller
+            .add_entry("10.0.0.4", "second.local", "第二条")
+            .unwrap();
+        let hosts_path = directory.path().join("hosts");
+        let (app, mut vcx) = open_window(cx, controller);
+        let matching_id = app.read_with(&vcx, |app, _| {
+            app.controller
+                .entry_views()
+                .into_iter()
+                .find(|entry| entry.hostnames == "api.local")
+                .unwrap()
+                .id
+        });
+
+        with_app(&app, &mut vcx, |app, window, cx| {
+            app.set_all_entries_selected(true, cx);
+            app.focus_profile_search(window, cx);
+        });
+        assert_eq!(app.read_with(&vcx, |app, _| app.selected_entries.len()), 2);
+        vcx.simulate_input("api");
+        vcx.run_until_parked();
+
+        assert!(app.read_with(&vcx, |app, _| app.selected_entries.is_empty()));
+        assert_eq!(
+            app.read_with(&vcx, |app, cx| {
+                app.visible_entry_views(cx)
+                    .into_iter()
+                    .map(|entry| entry.id)
+                    .collect::<Vec<_>>()
+            }),
+            std::slice::from_ref(&matching_id)
+        );
+        assert_eq!(
+            app.read_with(&vcx, |app, cx| app.profile_search_query(cx)),
+            "api"
+        );
+
+        with_app(&app, &mut vcx, |app, _, cx| {
+            app.set_all_entries_selected(true, cx);
+        });
+        assert_eq!(
+            app.read_with(&vcx, |app, _| {
+                app.selected_entries.iter().cloned().collect::<Vec<_>>()
+            }),
+            [matching_id]
+        );
+        with_app(&app, &mut vcx, |app, window, cx| {
+            app.clear_profile_search(window, cx);
+        });
+        assert_eq!(
+            app.read_with(&vcx, |app, cx| app.visible_entry_views(cx).len()),
+            2
+        );
+        assert!(app.read_with(&vcx, |app, _| app.selected_entries.is_empty()));
+
+        with_app(&app, &mut vcx, |app, window, cx| {
+            app.focus_profile_search(window, cx);
+        });
+        vcx.simulate_input("missing");
+        vcx.run_until_parked();
+        assert!(app.read_with(&vcx, |app, cx| app.visible_entry_views(cx).is_empty()));
+        let clear = vcx
+            .debug_bounds("clear-empty-profile-search")
+            .expect("the filtered empty state should offer a clear action");
+        vcx.simulate_click(clear.center(), Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(
+            app.read_with(&vcx, |app, cx| app.visible_entry_views(cx).len()),
+            2
+        );
+        assert_eq!(
+            app.read_with(&vcx, |app, cx| app.profile_search_query(cx)),
+            ""
+        );
+        assert_eq!(fs::read_to_string(&hosts_path).unwrap(), hosts);
+    }
+
+    #[gpui::test]
+    async fn global_search_keyboard_locates_cross_profile_entry_without_writes(
+        cx: &mut TestAppContext,
+    ) {
+        let hosts = "127.0.0.1 localhost\n";
+        let (directory, mut controller) = fixture(hosts);
+        controller
+            .add_entry("10.0.0.4", "second.local", "第二条")
+            .unwrap();
+        controller.create_profile("work", false).unwrap();
+        controller
+            .add_entry(
+                "10.20.0.12",
+                "api.staging.local web.staging.local",
+                "预发验证",
+            )
+            .unwrap();
+        let target_id = controller.entry_views()[0].id.clone();
+        controller.select_profile("dev").unwrap();
+        let revision = controller.document().revision;
+        let activation = controller.activation().clone();
+        let hosts_path = directory.path().join("hosts");
+        let (app, mut vcx) = open_window(cx, controller);
+
+        with_app(&app, &mut vcx, |app, window, cx| {
+            app.open_global_search(window, cx);
+        });
+        vcx.simulate_input("local");
+        vcx.run_until_parked();
+        assert!(app.read_with(&vcx, |app, _| app.global_search_open));
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.controller.search_entries("local").len()),
+            3
+        );
+
+        vcx.simulate_keystrokes("down down");
+        vcx.run_until_parked();
+        assert_eq!(app.read_with(&vcx, |app, _| app.global_search_active), 2);
+        vcx.simulate_keystrokes("enter");
+        vcx.run_until_parked();
+
+        assert!(!app.read_with(&vcx, |app, _| app.global_search_open));
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.controller.selected().map(str::to_owned)),
+            Some("work".to_owned())
+        );
+        assert_eq!(
+            app.read_with(&vcx, |app, cx| app.profile_search_query(cx)),
+            "local"
+        );
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.located_entry.clone()),
+            Some(target_id)
+        );
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.controller.document().revision),
+            revision
+        );
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.controller.activation().clone()),
+            activation
+        );
+        assert_eq!(fs::read_to_string(&hosts_path).unwrap(), hosts);
+        assert!(app.read_with(&vcx, |app, _| {
+            app.status.to_string().contains("系统 hosts 未修改")
+        }));
+
+        with_app(&app, &mut vcx, |app, window, cx| {
+            app.open_global_search(window, cx);
+        });
+        vcx.simulate_input("missing");
+        vcx.run_until_parked();
+        let clear = vcx
+            .debug_bounds("clear-empty-global-search")
+            .expect("the global empty state should offer a clear action");
+        vcx.simulate_click(clear.center(), Modifiers::none());
+        vcx.run_until_parked();
+        assert_eq!(
+            app.read_with(&vcx, |app, cx| {
+                app.global_search_input.read(cx).value().to_string()
+            }),
+            ""
+        );
+        vcx.simulate_keystrokes("escape");
+        vcx.run_until_parked();
+        assert!(!app.read_with(&vcx, |app, _| app.global_search_open));
+    }
+
+    #[gpui::test]
+    async fn editing_out_of_filter_clears_hidden_batch_selection(cx: &mut TestAppContext) {
+        let hosts = "127.0.0.1 localhost\n";
+        let (directory, mut controller) = fixture(hosts);
+        controller
+            .add_entry("10.0.0.4", "second.local", "第二条")
+            .unwrap();
+        let hosts_path = directory.path().join("hosts");
+        let (app, mut vcx) = open_window(cx, controller);
+        let entry = app.read_with(&vcx, |app, _| app.controller.entry_views().remove(0));
+        let profile_search = app.read_with(&vcx, |app, _| app.profile_search_input.clone());
+        set_text(&app, &mut vcx, profile_search, "local");
+        with_app(&app, &mut vcx, |app, window, cx| {
+            app.profile_search_changed(cx);
+            app.set_all_entries_selected(true, cx);
+            app.located_entry = Some(entry.id.clone());
+            app.open_edit_entry_dialog(&entry, window, cx);
+        });
+        assert_eq!(app.read_with(&vcx, |app, _| app.selected_entries.len()), 2);
+
+        let ip = app.read_with(&vcx, |app, _| app.edit_ip_input.clone());
+        let hostnames = app.read_with(&vcx, |app, _| app.edit_hostnames_input.clone());
+        set_text(&app, &mut vcx, ip, "192.0.2.10");
+        set_text(&app, &mut vcx, hostnames, "other.test");
+        let saved = with_app(&app, &mut vcx, |app, _, cx| app.submit_edit_entry(cx));
+        assert!(saved);
+
+        assert!(app.read_with(&vcx, |app, _| app.selected_entries.is_empty()));
+        assert!(app.read_with(&vcx, |app, _| app.located_entry.is_none()));
+        assert_eq!(
+            app.read_with(&vcx, |app, cx| {
+                app.visible_entry_views(cx)
+                    .into_iter()
+                    .map(|entry| entry.hostnames)
+                    .collect::<Vec<_>>()
+            }),
+            ["second.local"]
+        );
+        assert_eq!(fs::read_to_string(&hosts_path).unwrap(), hosts);
+    }
+
+    #[gpui::test]
+    async fn global_location_scrolls_the_target_row_into_view(cx: &mut TestAppContext) {
+        let hosts = "127.0.0.1 localhost\n";
+        let (directory, mut controller) = fixture(hosts);
+        controller.create_profile("work", false).unwrap();
+        for index in 1..=55 {
+            controller
+                .add_entry(
+                    &format!("10.20.0.{index}"),
+                    &format!("api-{index}.local"),
+                    "批量记录",
+                )
+                .unwrap();
+        }
+        let target_id = controller.entry_views()[48].id.clone();
+        controller.select_profile("dev").unwrap();
+        let hosts_path = directory.path().join("hosts");
+        let (app, mut vcx) = open_window(cx, controller);
+
+        with_app(&app, &mut vcx, |app, window, cx| {
+            app.open_global_search(window, cx);
+        });
+        vcx.simulate_input("local");
+        vcx.run_until_parked();
+        // Wrap from the first result to the last of the 50 visible results.
+        vcx.simulate_keystrokes("up enter");
+        vcx.run_until_parked();
+
+        assert_eq!(
+            app.read_with(&vcx, |app, _| app.located_entry.clone()),
+            Some(target_id)
+        );
+        let (offset, max_offset, viewport, child, top, bottom) = app.read_with(&vcx, |app, _| {
+            (
+                app.entries_scroll.offset().y,
+                app.entries_scroll.max_offset().y,
+                app.entries_scroll.bounds().size.height,
+                app.entries_scroll.bounds_for_item(48),
+                app.entries_scroll.top_item(),
+                app.entries_scroll.bottom_item(),
+            )
+        });
+        assert!(
+            offset < px(0.),
+            "offset={offset:?}, max={max_offset:?}, viewport={viewport:?}, child={child:?}"
+        );
+        assert!(
+            top <= 48 && bottom >= 48,
+            "target row 48 is outside {top}..={bottom}"
+        );
+        assert_eq!(fs::read_to_string(&hosts_path).unwrap(), hosts);
     }
 
     #[gpui::test]

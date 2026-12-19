@@ -10,7 +10,16 @@ use gpui::{App, KeyBinding, Menu, MenuItem, QuitMode, actions};
 use gpui_kit_assets::AllAssets;
 use gpui_platform::application;
 
-actions!(crabhosts_desktop, [Quit, OpenSettings, OpenPreviewViewer]);
+actions!(
+    crabhosts_desktop,
+    [
+        Quit,
+        OpenSettings,
+        OpenPreviewViewer,
+        OpenGlobalSearch,
+        OpenProfileSearch
+    ]
+);
 
 fn quit(_: &Quit, cx: &mut App) {
     runtime::request_quit(cx);
@@ -24,17 +33,33 @@ fn open_preview_viewer(_: &OpenPreviewViewer, cx: &mut App) {
     runtime::toggle_preview_viewer(cx);
 }
 
+fn open_global_search(_: &OpenGlobalSearch, cx: &mut App) {
+    runtime::open_global_search(cx);
+}
+
+fn open_profile_search(_: &OpenProfileSearch, cx: &mut App) {
+    runtime::open_profile_search(cx);
+}
+
 fn install_app_menu(cx: &mut App) {
     cx.on_action(quit);
     cx.on_action(open_settings);
     cx.on_action(open_preview_viewer);
+    cx.on_action(open_global_search);
+    cx.on_action(open_profile_search);
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-shift-f", OpenPreviewViewer, None),
+        KeyBinding::new("cmd-k", OpenGlobalSearch, None),
+        KeyBinding::new("ctrl-k", OpenGlobalSearch, None),
+        KeyBinding::new("cmd-f", OpenProfileSearch, None),
+        KeyBinding::new("ctrl-f", OpenProfileSearch, None),
     ]);
     cx.set_menus([Menu::new("CrabHosts").items([
         MenuItem::action("设置…", OpenSettings),
+        MenuItem::action("搜索全部解析", OpenGlobalSearch),
+        MenuItem::action("搜索当前 Profile", OpenProfileSearch),
         MenuItem::action("全屏预览", OpenPreviewViewer),
         MenuItem::separator(),
         MenuItem::action("退出 CrabHosts", Quit),

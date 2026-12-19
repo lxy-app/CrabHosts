@@ -185,6 +185,20 @@ pub fn toggle_preview_viewer(cx: &mut App) {
     });
 }
 
+/// Focuses the read-only, cross-Profile search palette.
+pub fn open_global_search(cx: &mut App) {
+    with_app_window(cx, |app, window, cx| {
+        app.open_global_search(window, cx);
+    });
+}
+
+/// Focuses the IP/Hostname filter in the selected Profile.
+pub fn open_profile_search(cx: &mut App) {
+    with_app_window(cx, |app, window, cx| {
+        app.focus_profile_search(window, cx);
+    });
+}
+
 fn handle_tray_command(command: TrayCommand, cx: &mut App) {
     match command {
         TrayCommand::Open => show_main_window(cx),
@@ -200,10 +214,9 @@ fn handle_tray_command(command: TrayCommand, cx: &mut App) {
         }
         TrayCommand::SelectProfile(id) => {
             show_main_window(cx);
-            let app = cx.global::<Runtime>().app.clone();
-            if let Some(app) = app {
-                app.update(cx, |app, cx| app.select_profile_from_tray(&id, cx));
-            }
+            with_app_window(cx, |app, window, cx| {
+                app.select_profile_from_tray(&id, window, cx);
+            });
         }
     }
 }

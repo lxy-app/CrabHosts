@@ -12,6 +12,7 @@ use crabhosts_system_client::SystemClient;
 use crate::helper::{self, HelperAction, HelperState, HelperStatus};
 use crate::login_item::{self, LoginItemStatus};
 use crate::preferences::DesktopPreferences;
+use crate::search::{SearchEntryView, match_entry_query};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileView {
@@ -340,6 +341,80 @@ impl DesktopController {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Filters the selected Profile while preserving its document order.
+    ///
+    /// An empty or whitespace-only query is a no-op and returns all entries in
+    /// the selected Profile. This differs from [`Self::search_entries`], whose
+    /// empty-query result is empty. Matching is read-only and includes disabled
+    /// entries; comments are not searched.
+    pub fn filtered_entry_views(&self, query: &str) -> Vec<EntryView> {
+        if query.trim().is_empty() {
+            return self.entry_views();
+        }
+        self.selected_profile()
+            .map(|profile| {
+                profile
+                    .entries
+                    .iter()
+                    .filter(|entry| match_entry_query(entry, query).is_some())
+                    .map(|entry| EntryView {
+                        id: entry.id.clone(),
+                        address: entry.ip.clone(),
+                        hostnames: entry.hostnames.join(" "),
+                        comment: entry.comment.clone().unwrap_or_default(),
+                        enabled: entry.enabled,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Searches every Profile without reading or writing system hosts.
+    ///
+    /// Results are ordered by exact, then prefix, then substring match. Within
+    /// one match quality the selected Profile comes first; all remaining ties
+    /// retain Profile/entry document order. An empty query returns no results.
+    pub fn search_entries(&self, query: &str) -> Vec<SearchEntryView> {
+        let mut results = Vec::new();
+        let mut document_index = 0;
+        for profile in &self.document.profiles {
+            let profile_selected = self.selected.as_deref() == Some(profile.name.as_str());
+            let profile_active = self.activation.is_active(&profile.id);
+            for entry in &profile.entries {
+                if let Some(match_kind) = match_entry_query(entry, query) {
+                    results.push((
+                        match_kind,
+                        profile_selected,
+                        document_index,
+                        SearchEntryView {
+                            entry_id: entry.id.clone(),
+                            profile_id: profile.id.clone(),
+                            profile_name: profile.name.clone(),
+                            ip: entry.ip.clone(),
+                            hostnames: entry.hostnames.clone(),
+                            comment: entry.comment.clone().unwrap_or_default(),
+                            entry_enabled: entry.enabled,
+                            profile_active,
+                            profile_selected,
+                            match_kind,
+                        },
+                    ));
+                }
+                document_index += 1;
+            }
+        }
+        results.sort_by(|left, right| {
+            left.0
+                .cmp(&right.0)
+                .then_with(|| right.1.cmp(&left.1))
+                .then_with(|| left.2.cmp(&right.2))
+        });
+        results
+            .into_iter()
+            .map(|(_, _, _, result)| result)
+            .collect()
     }
 
     pub fn active_profile_names(&self) -> Vec<String> {
