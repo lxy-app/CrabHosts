@@ -399,3 +399,10 @@ apps/desktop               最终由 GPUI 壳接管；切换后删除 Slint 文�
 - 保持 `0.2.2`（`CFBundleVersion` 7）不变，加入 GPUI Tray 图标显式 2× 缩放修复，重新生成签名 `.app` 和 DMG；此次产物替代上方同版本的先前本地构建。
 - 首次签名遇到 Apple 时间戳服务暂不可用，完整重试后 `.app` 公证提交 `2a4a436f-9114-4504-870f-c9cc7490c632` 为 `Accepted`。沙箱禁止 `newfs_apfs` 访问原始磁盘设备导致首次 DMG 创建失败，授权后从已公证 `.app` 继续制作；DMG 公证提交 `bfbab002-0470-48f3-8f65-21440c42d05e` 为 `Accepted`。
 - DMG 与挂载后的 `.app` 均通过 `stapler validate`、严格签名验证和 Gatekeeper 检查，内部 CLI 输出 `crab 0.2.2`。最终 DMG SHA-256 为 `ebd7e84e8d096bc0b649d1ca81fff88087246f50829fa6bb87fa448f531b07cf`，对应 `.sha256` 已更新；未自动安装应用、安装或更新 Helper，也未修改系统 hosts。
+
+### 2026-12-20：0.2.3 安装包（GPUI 全局 hosts 搜索）
+
+- GPUI 壳新增全局 hosts 搜索：⌘K / Ctrl K 打开搜索层，跨全部 Profile 按 IP 或主机名定位记录（多个词为 AND 匹配），当前 Profile 也支持本地过滤；搜索只读，不修改 Profile、activation 或系统 hosts。窗口测试覆盖跨 Profile 键盘定位、滚动到目标行，以及过滤后清除被隐藏的批量选择。
+- 版本提升为 `0.2.3`（`CFBundleVersion` 8），重新运行 `scripts/package-dmg.sh` 生成签名并公证的 GPUI 安装包：`dist/CrabHosts-0.2.3-macos-arm64.dmg`（SHA-256 `a9beb7f97c59e5abf506e715f82655d8940de6a7d15b3e7b2fd5fb4e5c87be14`）。
+- `.app` 公证提交 `4c1626be-3d62-4124-81f3-b4cef189e5ba`、DMG 公证提交 `72b5505e-aed0-48c4-8bae-512c0e19c22f` 均为 `Accepted`；DMG 与内部 `.app` 通过 `stapler validate`、Gatekeeper 检查和严格签名验证，内部 CLI 输出 `crab 0.2.3`，`dist/CrabHosts-0.2.3-macos-arm64.dmg.sha256` 已写入并复验。
+- 打包前 `cargo +1.100.1 fmt --all -- --check`、`cargo +1.100.1 clippy --locked --workspace --all-targets -- -D warnings`、`cargo +1.100.1 test --locked --workspace` 全部通过（共 134 项测试，其中 GPUI 30 项）。未安装或更新 Helper，未修改系统 hosts；真实 macOS 的搜索交互和签名包 Helper 验收仍需实机完成。

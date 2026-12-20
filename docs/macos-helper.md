@@ -131,6 +131,8 @@ AI 不直接连接 XPC，不调用安装接口，不添加 `sudo`，也不把 pr
 
 2026-12-19，版本提升为 `0.2.2`（`CFBundleVersion` 7），重新打包并公证 GPUI 安装包，包含上述 Helper 首次更新重试修复。`.app` 公证提交 `3e53e298-229b-47e5-92dd-57859190bffb`、DMG 公证提交 `ef6e80d8-f155-40ca-98ce-34cd368cde73` 均为 `Accepted`；DMG 与内部 `.app` 通过 `stapler validate`、Gatekeeper 检查，内部 CLI 输出 `crab 0.2.2`，DMG SHA-256 为 `e5b59b751afacef92744c1d63dcbc054cd4876a704347dfeb23e2c6e37e96598`。打包过程中 Apple 时间戳服务短暂返回 `The timestamp service is not available.`，失败日志保留在 `dist/CrabHosts-0.2.2-gpui-dmg-attempt1.log` 与 `attempt2.log`，第 3 次完整尝试成功；最终日志为 `dist/CrabHosts-0.2.2-gpui-dmg.log`。未自动安装或更新本机 Helper，修复的签名包首次更新验收仍需实机完成。
 
+2026-12-20，版本提升为 `0.2.3`（`CFBundleVersion` 8），重新打包并公证 GPUI 安装包，加入 GPUI 全局 hosts 搜索（⌘K / Ctrl K 跨 Profile 定位记录，搜索只读）。`.app` 公证提交 `4c1626be-3d62-4124-81f3-b4cef189e5ba`、DMG 公证提交 `72b5505e-aed0-48c4-8bae-512c0e19c22f` 均为 `Accepted`；DMG 与内部 `.app` 通过 `stapler validate`、Gatekeeper 检查和严格签名验证，内部 CLI 输出 `crab 0.2.3`，DMG SHA-256 为 `a9beb7f97c59e5abf506e715f82655d8940de6a7d15b3e7b2fd5fb4e5c87be14`。打包前 `cargo +1.100.1 fmt --all -- --check`、严格 Clippy（workspace）与 `cargo test --workspace`（134 项）通过；未安装或更新本机 Helper，未修改系统 hosts，真实 macOS 搜索交互与签名包 Helper 验收仍需实机完成。
+
 尚未覆盖：macOS 13 实机/VM、System Settings 撤销、重启持久性、Helper 更新和 x86_64/universal 包。2026-11-08 的开发签名包不作为正式发布验收。
 
 2026-11-20，协议 2 多 Profile 组合、身份分节防篡改、空组合删除及完整快照 restore 已通过核心 fixture 和共享客户端测试；直接后端同时复用带最终内容/文件身份复核的 writer。本轮未安装或更新真实 Helper，未写真实 `/etc/hosts`，上述历史签名与公证结果不覆盖协议 2 变更。协议 2 的签名包、Helper 更新和桌面/CLI 真实端到端仍待单独验收。
