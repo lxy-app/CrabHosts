@@ -9,6 +9,7 @@ pub mod controller;
 pub mod helper;
 pub mod login_item;
 pub mod preferences;
+pub mod search;
 
 pub use controller::{
     ApplyAuthorization, ApplyConfirmation, ApplyRequest, AuthorizedApply, CreateProfileReport,
@@ -18,3 +19,4 @@ pub use controller::{
 pub use helper::{HelperAction, HelperState, HelperStatus};
 pub use login_item::LoginItemStatus;
 pub use preferences::{CloseAction, ColorTheme, Density, DesktopPreferences, MotionPreference};
+pub use search::{SearchEntryView, SearchMatch, matches_entry_query};
